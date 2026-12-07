@@ -39,6 +39,8 @@ const app = express();
 app.use(express.json());
 app.use(express.static(PUBLIC_DIR));
 app.use('/media', express.static(MEDIA_DIR, { maxAge: '1h' }));
+// שירות קובץ assetlinks.json לאימות TWA (Express מתעלם מ-dotfiles כברירת מחדל)
+app.use('/.well-known', express.static(path.join(PUBLIC_DIR, '.well-known')));
 
 // ממשקים וירטואליים (Docker, VPN, מכונות וירטואליות) — לטלפון אין דרך להגיע
 // אליהם, ולכן הם יורדים לתחתית הרשימה ולא נבחרים כל עוד יש חלופה אמיתית.
