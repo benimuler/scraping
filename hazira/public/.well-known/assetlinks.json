@@ -1,0 +1,8 @@
+[{
+  "relation": ["delegate_permission/common.handle_all_urls"],
+  "target": {
+    "namespace": "android_app",
+    "package_name": "com.picduel.app",
+    "sha256_cert_fingerprints": ["19:33:BB:A2:76:5B:C8:99:EE:A4:9C:29:3E:20:52:E3:87:8F:C8:92:A4:8C:05:2E:4B:90:44:54:00:97:8F:4F"]
+  }
+}]
