@@ -54,9 +54,9 @@ export async function accountsAvailable() {
   }
 }
 
-export async function register({ username, password, displayName }) {
+export async function register({ username, password, displayName, email }) {
   const out = await call('/api/auth/register', {
-    method: 'POST', body: { username, password, displayName }, token: null,
+    method: 'POST', body: { username, password, displayName, email }, token: null,
   });
   setToken(out.token);
   setGuest(false);
@@ -77,6 +77,15 @@ export async function login({ username, password }) {
   return out;
 }
 
+export async function googleLogin(credential) {
+  const out = await call('/api/auth/google', { method: 'POST', body: { credential }, token: null });
+  setToken(out.token);
+  setGuest(false);
+  return out;
+}
+
+export const authStatus = () => call('/api/auth/status').catch(() => ({}));
+
 export async function logout() {
   try { await call('/api/auth/logout', { method: 'POST' }); } catch { /* מושב כבר סגור */ }
   setToken(null);
@@ -96,4 +105,4 @@ export async function me() {
 
 export const submitDuel = (payload) => call('/api/me/duel', { method: 'POST', body: payload });
 export const history = (limit = 30) => call(`/api/me/history?limit=${limit}`);
-export const leaderboard = (limit = 25) => call(`/api/leaderboard?limit=${limit}`);
+export const leaderboard = (limit = 25, by = 'trophies') => call(`/api/leaderboard?limit=${limit}&by=${by}`);

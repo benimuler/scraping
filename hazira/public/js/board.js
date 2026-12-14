@@ -189,6 +189,11 @@ function renderDuel(fresh) {
   const caption = $('item-text');
   if (duel.item?.image && duel.item.image !== currentItemSrc) {
     currentItemSrc = duel.item.image;
+    img.onerror = () => {
+      const fb = duel.item?.imageFallback;
+      if (fb && img.src !== fb) { img.src = fb; return; }
+      img.hidden = true;
+    };
     img.src = duel.item.image;
     img.hidden = false;
     caption.hidden = true;

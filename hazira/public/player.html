@@ -10,6 +10,7 @@
 <link rel="apple-touch-icon" href="/icons/icon-192.png">
 <link rel="stylesheet" href="/css/base.css">
 <link rel="stylesheet" href="/css/player.css">
+<link rel="stylesheet" href="/css/theme.css">
 </head>
 <body>
 <div class="flash" id="flash"></div>
@@ -21,6 +22,9 @@
     <button class="chip" id="open-trophies" type="button">
       <span id="chip-trophies">🏆 0</span>
     </button>
+    <button class="chip econ" id="chip-energy" type="button" data-store hidden><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M13.5 2L5 13.5h5.5L9.5 22 19 9.5h-5.7z" fill="#5ee0ff" stroke="#1b9ed1" stroke-width="1"/></svg> <b id="chip-bolts">6</b> <small id="chip-bolt-timer"></small></button>
+    <button class="chip econ" id="chip-gemsbtn" type="button" data-store hidden><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 22L2.5 9 6 3h12l3.5 6z" fill="#b57bff"/><path d="M2.5 9h19L12 22zM9 3l-1.5 6L12 22 16.5 9 15 3" fill="#e0c6ff" opacity=".55"/></svg> <b id="chip-gems">0</b></button>
+    <button class="chip econ" id="chip-economy" type="button" data-store hidden><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10" fill="#ffb81f"/><circle cx="12" cy="12" r="7" fill="#ffe066"/><path d="M12 7l1.6 3.4 3.4.4-2.5 2.3.7 3.5L12 14.8 8.8 16.6l.7-3.5L7 10.8l3.4-.4z" fill="#e0920b"/></svg> <b id="chip-coins">0</b> <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3h10v6a5 5 0 01-10 0z" fill="#ffc83d"/><path d="M7 5H3v2a4 4 0 004 4M17 5h4v2a4 4 0 01-4 4" fill="none" stroke="#ffc83d" stroke-width="2"/><rect x="10.5" y="14" width="3" height="4" fill="#e0920b"/><rect x="7" y="18" width="10" height="3" rx="1.5" fill="#ffc83d"/></svg> <b id="chip-points">0</b></button>
     <button class="chip" id="open-history" type="button">📜</button>
     <button class="chip" id="open-board" type="button">📊</button>
     <div class="level-chip">
@@ -51,13 +55,23 @@
       <h2 id="auth-title">הרשמה</h2>
     </div>
     <form id="auth-form" class="card">
+      <div id="g-box" hidden>
+        <div id="g-btn" style="display:flex;justify-content:center"></div>
+        <p class="hint" style="text-align:center;margin:10px 0">או עם מייל</p>
+      </div>
+      <div class="field" id="email-field">
+        <label for="a-email">מייל</label>
+        <input id="a-email" type="email" inputmode="email" autocomplete="email" dir="ltr" maxlength="254">
+      </div>
       <div class="field">
-        <label for="a-user">שם משתמש</label>
-        <input id="a-user" autocomplete="username" maxlength="20" required>
+        <label for="a-user" id="a-user-label">שם משתמש</label>
+        <input id="a-user" autocomplete="username" maxlength="254" required>
+        <p class="hint" id="a-user-hint">3 עד 20 תווים: אותיות, ספרות, נקודה, מקף או קו תחתון</p>
       </div>
       <div class="field">
         <label for="a-pass">סיסמה</label>
-        <input id="a-pass" type="password" autocomplete="current-password" minlength="6" required>
+        <input id="a-pass" type="password" autocomplete="current-password" minlength="8" required>
+        <p class="hint" id="a-pass-hint">לפחות 8 תווים</p>
       </div>
       <button class="btn primary block lg" type="submit" id="auth-submit">הרשמה</button>
       <div class="error" id="auth-error" hidden></div>
@@ -78,11 +92,16 @@
         <input id="f-name" name="name" maxlength="24" placeholder="איך יקראו לך בזירה" required>
       </div>
       <div class="field">
-        <label for="f-cat">הקטגוריה שלך</label>
+        <label for="f-cat">קטגוריה</label>
         <select id="f-cat" name="categoryId"></select>
-        <div class="muted hint">זו הקטגוריה שבה יילחמו נגדך. בחרו משהו שאתם חזקים בו.</div>
       </div>
-      <button class="btn primary block lg" type="submit">כניסה לזירה</button>
+      <div class="field" id="rooms-field" hidden>
+        <label>בחרו חדר</label>
+        <div id="buy-coins" hidden></div>
+        <div id="daily-claim" hidden><div class="streak" id="daily-streak"></div><button type="button" class="btn ghost block" id="daily-btn"></button></div>
+        <div class="room-cards" id="room-cards"></div>
+      </div>
+      <button class="btn primary block lg" type="submit" id="join-submit">כניסה לזירה</button>
       <div class="error" id="join-error" hidden></div>
     </form>
     <p class="muted" style="text-align:center;margin-top:14px"><a href="/privacy.html" style="color:inherit">פרטיות ומחיקת חשבון</a></p>
@@ -187,8 +206,9 @@
 
     <div class="controls" id="d-controls">
       <button class="btn lg" id="btn-mic">🎤 הפעלת מיקרופון</button>
-      <button class="btn danger lg" id="btn-pass">ויתור</button>
-      <button class="btn ghost" id="btn-surrender">🏳️ היכנע</button>
+      <button class="btn danger lg" id="btn-pass">דלג על תמונה</button>
+      <button class="btn ghost" id="btn-surrender" type="button">🏳️ הכנע סיבוב</button>
+      <button class="btn ghost" id="btn-leave-match" type="button">🚪 עזיבת המשחק</button>
     </div>
 
     <form class="typed" id="typed-form">
@@ -214,6 +234,7 @@
     <h1 id="over-title">—</h1>
     <div class="my-cat" id="over-sub">—</div>
     <div class="series" id="over-series" hidden></div>
+    <div class="settlement" id="settlement" hidden></div>
 
     <div class="reward" id="reward" hidden>
       <div class="xp-line"><span id="xp-gained">+0</span> ניסיון</div>
@@ -228,7 +249,12 @@
 
     <p class="muted" id="ready-note" aria-live="polite"></p>
     <button class="btn primary lg" id="btn-rematch" hidden>סיבוב נוסף — הפעם בקטגוריה שלך</button>
+    <div class="field" id="next-cat-field" hidden>
+      <label for="next-cat">הקטגוריה שלך למשחק הבא</label>
+      <select id="next-cat"></select>
+    </div>
     <button class="btn primary lg" id="btn-newmatch" hidden>משחק חדש מול אותו יריב</button>
+    <button class="btn ghost" id="over-leave" type="button">🚪 עזיבת המשחק</button>
     <div class="mini-board" id="over-board"></div>
     <div class="my-stats" id="over-stats"></div>
   </section>
@@ -241,11 +267,25 @@
     <div class="history-list" id="history-list"></div>
   </section>
 
+  <!-- חנות -->
+  <section class="screen overlay" id="s-store" hidden>
+    <div class="overlay-head">
+      <button class="btn ghost back" id="store-back" type="button">→ חזרה</button>
+      <h2>חנות</h2>
+    </div>
+    <div class="store-balances" id="store-balances"></div>
+    <div id="store-body"></div>
+  </section>
+
   <!-- טבלת שיאים -->
   <section class="screen overlay" id="s-board" hidden>
     <div class="overlay-head">
       <button class="btn ghost back" id="board-back" type="button">→ חזרה</button>
       <h2>טבלת שיאים</h2>
+    </div>
+    <div class="board-tabs" id="board-tabs">
+      <button type="button" data-by="trophies" class="on">🏆 גביעים</button>
+      <button type="button" data-by="xp">ניסיון</button>
     </div>
     <div class="board-list" id="board-list"></div>
   </section>
@@ -254,7 +294,7 @@
   <section class="screen overlay" id="s-trophies" hidden>
     <div class="overlay-head">
       <button class="btn ghost back" id="trophies-back" type="button">→ חזרה</button>
-      <h2>הגביעים שלי</h2>
+      <h2>ההישגים שלי</h2>
     </div>
     <div class="profile-summary" id="profile-summary"></div>
     <div class="account-row" id="account-row"></div>

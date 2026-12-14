@@ -8,12 +8,15 @@ const path = require('path');
 const express = require('express');
 const { WebSocketServer } = require('ws');
 const QRCode = require('qrcode');
+const { randomUUID } = require('node:crypto');
 
 const { ContentLibrary } = require('./content');
 const { RoomRegistry } = require('./room');
 const { Matchmaker } = require('./matchmaking');
 const db = require('./db');
 const accounts = require('./accounts');
+const economy = require('./economy');
+const billing = require('./billing');
 
 // אותה לוגיקת ניסיון וגביעים שרצה בטלפון במצב אורח. שיתוף המודול מונע
 // מצב שבו אורח ומשתמש רשום מתקדמים לפי כללים שונים.
@@ -34,13 +37,17 @@ const rooms = new RoomRegistry(content, {
 });
 setInterval(() => rooms.sweep(), 15 * 60 * 1000).unref();
 const matchmaker = new Matchmaker(rooms);
+// כל חדר מדורג שנוצר מהשיבוץ מקבל את ווידג'טי הסליקה שלו (דמי כניסה
+// בפתיחת הסידרה, הכרעה בסוף המשחק, החזר בסגירה לפני הכרעה).
+matchmaker.onRoomCreated = (room) => attachEconomyHooks(room);
 
 const app = express();
 app.use(express.json());
+// תמונות המשחק המאוחסנות אצלנו (במקום hotlinking לוויקימדיה) — שמות מגובבי
+// תוכן, אז אפשר לשמור במטמון הדפדפן לתמיד. לפני הסטטי הכללי כדי שיתפוס קודם.
+app.use('/img', express.static(path.join(PUBLIC_DIR, 'img'), { maxAge: '30d', immutable: true }));
 app.use(express.static(PUBLIC_DIR));
 app.use('/media', express.static(MEDIA_DIR, { maxAge: '1h' }));
-// שירות קובץ assetlinks.json לאימות TWA (Express מתעלם מ-dotfiles כברירת מחדל)
-app.use('/.well-known', express.static(path.join(PUBLIC_DIR, '.well-known')));
 
 // ממשקים וירטואליים (Docker, VPN, מכונות וירטואליות) — לטלפון אין דרך להגיע
 // אליהם, ולכן הם יורדים לתחתית הרשימה ולא נבחרים כל עוד יש חלופה אמיתית.
@@ -65,7 +72,14 @@ function scoreAddress(name, address) {
 /** כל כתובות ה-IPv4 החיצוניות, מהמועמדת הסבירה ביותר ומטה. */
 function lanAddresses() {
   const found = [];
-  for (const [name, entries] of Object.entries(os.networkInterfaces())) {
+  let interfaces;
+  try {
+    interfaces = os.networkInterfaces();
+  } catch {
+    // Some containers allow listening but prohibit network interface enumeration.
+    return found;
+  }
+  for (const [name, entries] of Object.entries(interfaces)) {
     for (const entry of entries || []) {
       if (entry.family === 'IPv4' && !entry.internal) {
         found.push({ name, address: entry.address, score: scoreAddress(name, entry.address) });
@@ -93,6 +107,13 @@ app.get('/healthz', (_req, res) =>
 const bearer = (req) => (req.headers.authorization || '').replace(/^Bearer\s+/i, '') || null;
 
 /** עוטף נתיב שדורש מסד נתונים ומשתמש מחובר. */
+/** שגיאות עם status (אימות קלט, התחברות) מציגות את ההודעה; תקלות לא צפויות (למשל מסד נתונים) לא מדליפות פרטים. */
+function sendError(res, err) {
+  if (err.status && err.status < 500) return res.status(err.status).json({ error: err.message });
+  console.error('שגיאת שרת:', err.message);
+  return res.status(err.status || 500).json({ error: 'תקלה זמנית, נסו שוב בעוד רגע' });
+}
+
 function withUser(handler) {
   return async (req, res) => {
     if (!db.enabled()) {
@@ -103,7 +124,7 @@ function withUser(handler) {
       if (!user) return res.status(401).json({ error: 'צריך להתחבר' });
       await handler(req, res, user);
     } catch (err) {
-      res.status(err.status || 500).json({ error: err.message });
+      sendError(res, err);
     }
   };
 }
@@ -116,30 +137,62 @@ function guarded(handler) {
     try {
       await handler(req, res);
     } catch (err) {
-      res.status(err.status || 500).json({ error: err.message });
+      sendError(res, err);
     }
   };
 }
 
 /** הלקוח שואל מראש אם בכלל להציע הרשמה. */
-app.get('/api/auth/status', (_req, res) => res.json({ accounts: db.enabled() }));
+const GOOGLE_CLIENT_ID = (process.env.GOOGLE_CLIENT_ID || '').trim();
+app.get('/api/auth/status', (_req, res) => res.json({ accounts: db.enabled(), googleClientId: GOOGLE_CLIENT_ID || null }));
+
+/** מאמת טוקן של גוגל מול גוגל עצמה, ובודק שהוא הונפק לאפליקציה הזו. */
+async function verifyGoogleToken(idToken) {
+  const r = await fetch(`https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(idToken)}`);
+  if (!r.ok) return null;
+  const t = await r.json();
+  const issuerOk = t.iss === 'accounts.google.com' || t.iss === 'https://accounts.google.com';
+  if (t.aud !== GOOGLE_CLIENT_ID || !issuerOk || String(t.email_verified) !== 'true' || !t.sub) return null;
+  if (Number(t.exp) * 1000 < Date.now()) return null;
+  return { sub: String(t.sub), email: t.email, name: t.given_name || t.name };
+}
+
+function starterProfile(displayName) {
+  return economy.grantWelcome(progression.emptyProfile(displayName)).profile;
+}
+
+async function accountProfile(user) {
+  const stored = await accounts.loadLegacyProfile(user.id, progression.emptyProfile(user.displayName), economy.WELCOME_COINS);
+  return economy.withEconomy(stored);
+}
+
+app.post('/api/auth/google', guarded(async (req, res) => {
+  if (!GOOGLE_CLIENT_ID) return res.status(503).json({ error: 'כניסה עם גוגל עדיין לא זמינה' });
+  const g = typeof req.body?.credential === 'string' ? await verifyGoogleToken(req.body.credential) : null;
+  if (!g) return res.status(401).json({ error: 'האימות מול גוגל נכשל, נסו שוב' });
+  const { user } = await accounts.loginWithGoogle(g, starterProfile);
+  const token = await accounts.createSession(user.id);
+  const profile = await accountProfile(user);
+  res.json({ token, user, profile });
+}));
+
+// ההגדרות הציבוריות של מנגנון הגביעים והמטבעות — כרטיסי החדרים, הליגות
+// וחבילת הפתיחה. חדרים בלי ערכים מפורסמים מסומנים available:false.
+app.get('/api/economy', (_req, res) => {
+  res.json({ ...economy.publicConfig(), accounts: db.enabled(), billing: billing.publicConfig() });
+});
 
 app.post('/api/auth/register', guarded(async (req, res) => {
-  const user = await accounts.register(req.body || {});
+  const user = await accounts.register(req.body || {}, starterProfile);
   const token = await accounts.createSession(user.id);
-  const profile = await accounts.saveProfile(user.id, {
-    ...progression.emptyProfile(user.displayName),
-  });
+  const profile = await accountProfile(user);
   res.json({ token, user, profile });
 }));
 
 app.post('/api/auth/login', guarded(async (req, res) => {
   const user = await accounts.login(req.body || {});
   const token = await accounts.createSession(user.id);
-  const stored = await accounts.getProfile(user.id);
-  const profile = stored || await accounts.saveProfile(
-    user.id, progression.emptyProfile(user.displayName),
-  );
+  const profile = await accountProfile(user);
   res.json({ token, user, profile });
 }));
 
@@ -149,28 +202,108 @@ app.post('/api/auth/logout', guarded(async (req, res) => {
 }));
 
 app.get('/api/me', withUser(async (_req, res, user) => {
-  const profile = await accounts.getProfile(user.id)
-    || await accounts.saveProfile(user.id, progression.emptyProfile(user.displayName));
+  const profile = await accountProfile(user);
   res.json({ user, profile });
 }));
 
 // מחיקת חשבון לפי בקשת המשתמש עצמו (Play דורש נתיב מחיקה זמין).
+// פרס יומי: פעם ביום (שעון ישראל), נאכף בשרת בפעולה אטומית אחת.
+app.post('/api/me/daily', withUser(async (_req, res, user) => {
+  await accounts.grantWelcomeOnce(user.id, economy.WELCOME_COINS);
+  const day = economy.todayKey();
+  const out = await accounts.claimDaily(user.id, day, economy.dailyClaim);
+  if (!out) return res.status(409).json({ error: 'כבר קיבלת היום, חוזרים מחר', claimed: false, day });
+  res.json({ claimed: true, amount: out.coins, gems: out.gems, streak: out.streak, coins: out.profile.coins, day, profile: economy.withEconomy(out.profile) });
+}));
+
+// חנות: אנרגיה ומטבעות בקריסטלים, כרטיסים במטבעות. הקנייה אטומית בשרת.
+app.post('/api/me/store/buy', withUser(async (req, res, user) => {
+  await accounts.grantWelcomeOnce(user.id, economy.WELCOME_COINS);
+  const itemId = String(req.body?.itemId || '');
+  if (!economy.STORE[itemId]) return res.status(400).json({ error: 'פריט לא מוכר' });
+  const out = await accounts.mutateProfile(user.id, (p) => economy.buyItem(p, itemId));
+  if (!out) return res.status(404).json({ error: 'אין פרופיל' });
+  if (!out.ok) {
+    const what = out.reason === 'insufficient-gems' ? 'קריסטלים' : 'מטבעות';
+    return res.status(402).json({ error: `אין מספיק ${what}`, reason: out.reason });
+  }
+  res.json({ bought: itemId, profile: economy.withEconomy(out.profile) });
+}));
+
+// קניית מטבעות דרך Google Play Billing. כבוי עד שמוגדרים מפתחות Play בשרת.
+app.post('/api/me/purchase', withUser(async (req, res, user) => {
+  if (!billing.enabled()) return res.status(503).json({ error: 'רכישות לא זמינות כרגע' });
+  const productId = String(req.body?.productId || '');
+  const token = String(req.body?.purchaseToken || '');
+  const pack = Object.hasOwn(billing.PACKS, productId) ? billing.PACKS[productId] : null;
+  if (!pack || token.length < 10 || token.length > 4096) return res.status(400).json({ error: 'בקשת רכישה לא תקינה' });
+  const owner = await accounts.purchaseOwner(token);
+  if (owner && owner !== user.id) return res.status(409).json({ error: 'הרכישה הזו שייכת לחשבון אחר' });
+  const check = await billing.verify(productId, token);
+  if (!check.ok) return res.status(check.reason === 'play-error' ? 502 : 400).json({ error: 'לא הצלחנו לאמת את הרכישה', reason: check.reason });
+  await accounts.grantWelcomeOnce(user.id, economy.WELCOME_COINS);
+  const credited = await accounts.creditPurchase(user.id, { token, productId, orderId: check.orderId, coins: pack.coins || 0, energy: pack.energy || 0, gems: pack.gems || 0 });
+  // אם הצריכה נכשלה, הלקוח יקרא שוב והזיכוי לא יוכפל.
+  if (!check.consumed) {
+    try { await billing.consume(productId, token); } catch (err) { console.error('צריכת רכישה נכשלה:', err.message); }
+  }
+  const profile = await accounts.getProfile(user.id);
+  const en = economy.energyState(profile);
+  res.json({ credited: !!credited, gems: profile?.gems | 0, gemsAdded: credited ? (pack.gems || 0) : 0, coins: profile?.coins | 0, amount: credited ? (pack.coins || 0) : 0, energyAdded: credited ? (pack.energy || 0) : 0, energy: en.energy, energyNextInMs: en.nextInMs });
+}));
+
 app.delete('/api/me', withUser(async (_req, res, user) => {
   await accounts.deleteUser(user.id);
   res.json({ ok: true });
 }));
 
 /**
+ * הלקוח מדווח על הסיבוב, אז השרת לא סומך על המספרים: ערכים מנורמלים
+ * וחסומים כדי שאי אפשר לנפח ניסיון או לשים זמן שלילי בטבלה.
+ */
+function sanitizeRound(raw) {
+  const r = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+  const int = (v, max) => Math.min(max, Math.max(0, Math.floor(Number(v)) || 0));
+  const correct = int(r.correct, 60);
+  const fastest = Number(r.fastestMs);
+  return {
+    ...r,
+    won: r.won === true,
+    correct,
+    passes: int(r.passes, 60),
+    bestStreak: Math.min(correct, int(r.bestStreak, 60)),
+    fastestMs: Number.isFinite(fastest) && fastest >= 100 && fastest <= 120000 ? Math.round(fastest) : null,
+    clockLeftMs: int(r.clockLeftMs, 120000),
+    categoryId: typeof r.categoryId === 'string' ? r.categoryId.slice(0, 64) : undefined,
+  };
+}
+
+/**
  * מקפל דו־קרב לפרופיל בצד השרת. ההכרעה נעשית כאן ולא בטלפון, כדי שטבלת
  * השיאים לא תיבנה על מספרים שהלקוח שלח על עצמו.
  */
+const DUEL_REPORT_COOLDOWN_MS = Number(process.env.DUEL_REPORT_COOLDOWN_MS ?? 4000);
+const lastDuelReport = new Map();
 app.post('/api/me/duel', withUser(async (req, res, user) => {
-  const round = req.body?.round || {};
-  const before = await accounts.getProfile(user.id) || progression.emptyProfile(user.displayName);
-  const bests = progression.personalBests(before, round);
-  const outcome = progression.applyRound(before, round);
-
-  await accounts.saveProfile(user.id, outcome.profile);
+  // דו־קרב נמשך יותר מכמה שניות: דיווחים בקצב מהיר הם ניפוח ניסיון
+  const nowMs = Date.now();
+  if (nowMs - (lastDuelReport.get(user.id) || 0) < DUEL_REPORT_COOLDOWN_MS) {
+    return res.status(429).json({ error: 'דיווח דו־קרב מהיר מדי' });
+  }
+  lastDuelReport.set(user.id, nowMs);
+  const round = sanitizeRound(req.body?.round);
+  await accountProfile(user);
+  const outcome = await accounts.mutateProfile(user.id, before => {
+    // Older server-side profiles may predate this version flag; keep the
+    // stored wallet fields while using the current normalizer.
+    const current = { ...before, version: progression.emptyProfile(user.displayName).version };
+    return {
+      ...progression.applyRound(current, round),
+      bests: progression.personalBests(current, round),
+    };
+  });
+  if (!outcome) return res.status(404).json({ error: 'אין פרופיל' });
+  const bests = outcome.bests;
   await accounts.recordDuel(user.id, {
     opponentName: req.body?.opponentName,
     category: req.body?.categoryName,
@@ -184,7 +317,7 @@ app.post('/api/me/duel', withUser(async (req, res, user) => {
   });
 
   res.json({
-    profile: outcome.profile,
+    profile: economy.withEconomy(outcome.profile),
     xpGained: outcome.xpGained,
     levelUp: outcome.levelAfter > outcome.levelBefore,
     unlocked: outcome.unlocked.map((t) => ({ id: t.id, icon: t.icon, name: t.name, desc: t.desc })),
@@ -196,20 +329,62 @@ app.get('/api/me/history', withUser(async (req, res, user) => {
   res.json({ duels: await accounts.history(user.id, Number(req.query.limit) || 30) });
 }));
 
+app.get('/api/events/:id/board', guarded(async (req, res) => {
+  const w = economy.eventWindow(req.params.id);
+  if (!w) return res.status(404).json({ error: 'אירוע לא מוכר' });
+  res.json({ cycleId: w.cycleId, active: w.active, players: db.enabled() ? await accounts.eventBoard(w.cycleId) : [] });
+}));
+
 app.get('/api/leaderboard', guarded(async (req, res) => {
-  res.json({ players: await accounts.leaderboard(Number(req.query.limit) || 25) });
+  const by = req.query.by === 'xp' ? 'xp' : 'trophies';
+  res.json({ by, players: await accounts.leaderboard(Number(req.query.limit) || 25, by) });
 }));
 
 app.get('/api/categories', (_req, res) => res.json(content.list()));
 
 // משחק מהיר: שיבוץ מול יריב אקראי בלי קוד חדר. מי שמחכה לבד בתור
 // מקבל waiting עד שמישהו אמיתי נוסף מצטרף — אין יריבים מדומים.
-app.post('/api/quickmatch', (req, res) => {
+app.post('/api/quickmatch', async (req, res) => {
   const name = String(req.body?.name || '').slice(0, 24).trim();
   if (!name) return res.status(400).json({ error: 'חסר שם' });
   const categoryId = req.body?.categoryId && content.category(req.body.categoryId)
     ? req.body.categoryId
     : null;
+
+  // חדר מדורג: חייבים חשבון מחובר, חדר פתוח לשחקן ויתרה שמכסה כניסה.
+  const roomId = req.body?.roomId || null;
+  if (roomId) {
+    if (!economy.ROOMS[roomId]) return res.status(400).json({ error: 'חדר לא מוכר' });
+    if (!economy.roomAvailable(roomId)) {
+      return res.status(409).json({ error: economy.ROOMS[roomId].event ? 'האירוע סגור כרגע' : 'החדר סגור כרגע' });
+    }
+    if (!db.enabled()) return res.status(503).json({ error: 'חדרים מדורגים דורשים חשבון' });
+    try {
+      const user = await accounts.userForToken(bearer(req));
+      if (!user) return res.status(401).json({ error: 'חדרים מדורגים דורשים התחברות' });
+      await accounts.grantWelcomeOnce(user.id, economy.WELCOME_COINS);
+      const profile = economy.withEconomy(
+        await accounts.getProfile(user.id) || progression.emptyProfile(user.displayName),
+      );
+      if (!economy.roomUnlocked(roomId, profile.highestTrophyPoints)) {
+        return res.status(403).json({ error: 'החדר נעול — חסרים גביעים כדי לפתוח אותו' });
+      }
+      if (profile.energy < economy.RANKED_ENERGY_COST) {
+        return res.status(403).json({ error: `צריך ${economy.RANKED_ENERGY_COST} ברקים ⚡ למשחק מדורג — ברק חוזר כל חצי שעה` });
+      }
+      if ((profile.tickets | 0) < (economy.ROOMS[roomId].entryTickets || 0)) {
+        return res.status(403).json({ error: 'אין כרטיס אירוע, אפשר לקנות בחנות' });
+      }
+      if (profile.coins < economy.ROOMS[roomId].entryCoins) {
+        return res.status(403).json({ error: 'אין מספיק מטבעות לדמי הכניסה' });
+      }
+      // במדורג הקטגוריה אקראית לכל סיבוב; בחירה של השחקן לא נשמרת
+      return res.json(matchmaker.join({ name, categoryId: null, roomId, userId: user.id }));
+    } catch (err) {
+      return sendError(res, err);
+    }
+  }
+
   res.json(matchmaker.join({ name, categoryId }));
 });
 
@@ -262,7 +437,7 @@ function publicBase(req) {
 const joinUrl = (code, req) => `${publicBase(req)}/player.html?code=${code}`;
 
 app.post('/api/rooms', (req, res) => {
-  const room = rooms.create(req.body?.config || {});
+  const room = rooms.create({ ...req.body?.config, ranked: null, quick: false });
   res.json({ code: room.code, joinUrl: joinUrl(room.code, req) });
 });
 
@@ -288,6 +463,13 @@ app.get('/api/rooms/:code/report', (req, res) => {
   const room = rooms.get(req.params.code);
   if (!room) return res.status(404).json({ error: 'חדר לא נמצא' });
   res.json(room.game.report());
+});
+
+// בקשה פגומה (למשל JSON שבור) מקבלת תשובת JSON קצרה ולא דף שגיאה עם נתיבי קבצים
+app.use((err, _req, res, next) => {
+  if (res.headersSent) return next(err);
+  const status = err.status || err.statusCode || 500;
+  res.status(status >= 400 && status < 600 ? status : 500).json({ error: status < 500 ? 'בקשה לא תקינה' : 'שגיאת שרת' });
 });
 
 /**
@@ -318,13 +500,17 @@ const ACTIONS = {
   pass: (room, ws) => room.game.pass(ws.playerId),
   decide: (room, ws, msg) => room.game.decide(ws.playerId, msg.choice),
   rematch: (room, ws, msg) => room.game.requestReady(ws.playerId, 'rematch', msg.epoch),
-  newmatch: (room, ws, msg) => room.game.requestReady(ws.playerId, 'newmatch', msg.epoch),
+  newmatch: (room, ws, msg) => {
+    if (room.entryCharged) throw new Error('ממתינים לעדכון יתרות המשחק הקודם');
+    return room.game.requestReady(ws.playerId, 'newmatch', msg.epoch, msg.categoryId || null);
+  },
   resume: (room, ws, msg) => room.game.requestReady(ws.playerId, 'resume', msg.epoch),
   surrender: (room, ws) => room.game.surrender(ws.playerId),
+  leave: (room, ws) => room.game.leave(ws.playerId),
   answer: (room, ws, msg) => room.game.submitText(ws.playerId, msg.text || ''),
   speech: (room, ws, msg) => room.game.speech(ws.playerId, msg.transcript || '', !!msg.isFinal),
 };
-const PLAYER_ONLY = new Set(['resume', 'challenge', 'pass', 'decide', 'answer', 'speech', 'rematch', 'newmatch', 'surrender']);
+const PLAYER_ONLY = new Set(['resume', 'challenge', 'pass', 'decide', 'answer', 'speech', 'rematch', 'newmatch', 'surrender', 'leave']);
 
 wss.on('connection', (ws) => {
   ws.isAlive = true;
@@ -338,7 +524,17 @@ wss.on('connection', (ws) => {
       return send(ws, { t: 'error', message: 'הודעה לא תקינה' });
     }
 
-    if (msg.t === 'hello') return handleHello(ws, msg);
+    if (!msg || typeof msg !== 'object' || Array.isArray(msg)) {
+      return send(ws, { t: 'error', message: 'הודעה לא תקינה' });
+    }
+    if (msg.t === 'hello') {
+      if (ws.room || ws.joinPending) return;
+      ws.joinPending = true;
+      handleHello(ws, msg).catch((err) => {
+        send(ws, { t: 'error', message: err.message || 'הצטרפות נכשלה', fatal: true });
+      }).finally(() => { ws.joinPending = false; });
+      return;
+    }
 
     const room = ws.room;
     if (!room) return send(ws, { t: 'error', message: 'לא מחוברים לחדר' });
@@ -361,28 +557,185 @@ wss.on('connection', (ws) => {
   });
 });
 
-function handleHello(ws, msg) {
+// -------------------------------------------------- סליקת משחקים מדורגים
+//
+// הווים האלה מחוברים לכל חדר מדורג שנוצר מהשיבוץ:
+//  - seriesStart: גביית דמי הכניסה משני המתמודדים.
+//  - matchEnd:    הכרעת המטבעות והגביעים לפי התוצאה.
+//  - dispose:     החזר דמי כניסה אם החדר נסגר בלי הכרעה.
+//
+// עקרון הבטיחות: אם הגבייה או הסליקה לא יכולות להתבצע במלואן (ערך
+// חסר בקונפיגורציה, שחקן בלי חשבון, כיסוי חסר) — לא זז אף מטבע ואף
+// גביע, והמשחק יורד למצב ידידות בלי תשלום במקום לסלק חצי דרך.
+
+function broadcastEconomy(room) {
+  try { room.broadcastState(); } catch (err) { console.error('שידור סליקה נכשל:', err.message); }
+}
+
+function downgradeRanked(room, reason) {
+  console.warn(`חדר ${room.code} ירד למשחק ידידות: ${reason}`);
+  room.game.ranked = null;
+  room.game.settlement = { settled: false, reason };
+}
+
+function refundProfiles(profiles, receipt) {
+  const { coins, energy, tickets } = receipt.cost;
+  return {
+    state: 'refunded',
+    updates: [...profiles].map(([id, raw]) => {
+      const p = economy.withEconomy(raw);
+      return [id, { ...p, coins: p.coins + coins, energy: p.energy + energy, tickets: p.tickets + tickets }];
+    }),
+  };
+}
+
+async function chargeSeriesEntries(room) {
+  const game = room.game;
+  if (!game.ranked || room.entryCharged) return;
+  const roomId = game.ranked.roomId;
+  const players = [...game.players.values()];
+  const userIds = players.map(p => p.userId);
+  if (userIds.length !== 2 || userIds.some(id => !id)) return downgradeRanked(room, 'ranked-requires-accounts');
+  const rules = economy.ROOMS[roomId];
+  const cost = { coins: rules.entryCoins, energy: economy.RANKED_ENERGY_COST, tickets: rules.entryTickets || 0 };
+  const id = randomUUID();
+  try {
+    for (const userId of userIds) await accounts.grantWelcomeOnce(userId, economy.WELCOME_COINS);
+    const outcome = await accounts.openRankedEntry(id, userIds, cost, profiles => {
+      const updates = [];
+      for (const [userId, profile] of profiles) {
+        const res = economy.chargeEntry(profile, roomId);
+        if (!res.ok) return { failed: res.reason };
+        updates.push([userId, res.profile]);
+      }
+      return { updates };
+    });
+    if (!outcome) return downgradeRanked(room, 'ranked-requires-accounts');
+    if (outcome.failed) return downgradeRanked(room, `entry-failed:${outcome.failed}`);
+    room.pendingRankedRefund = false;
+    room.entryCharged = { id, roomId, userIds };
+    broadcastEconomy(room);
+  } catch (err) {
+    console.error('גביית דמי כניסה נכשלה:', err.message);
+    downgradeRanked(room, 'entry-error');
+  }
+}
+
+async function settleSeriesMatch(room, { winnerId, loserId }, attempt = 0) {
+  const game = room.game;
+  const entry = room.entryCharged;
+  if (!entry || room.pendingRankedRefund) return;
+  const { id, roomId, userIds } = entry;
+  const winner = game.players.get(winnerId);
+  const loser = game.players.get(loserId);
+  try {
+    const outcome = await accounts.closeRankedEntry(id, userIds, (profiles, receipt) => {
+      const winnerProfile = profiles.get(winner?.userId);
+      const loserProfile = profiles.get(loser?.userId);
+      if (!winnerProfile || !loserProfile) return refundProfiles(profiles, receipt);
+      const result = economy.settleMatch(roomId, winnerProfile, loserProfile);
+      if (!result.settled) return { ...refundProfiles(profiles, receipt), result };
+      return {
+        result, state: 'settled',
+        updates: [[winner.userId, result.winner.profile], [loser.userId, result.loser.profile]],
+      };
+    });
+    if (room.entryCharged?.id !== id) return;
+    room.entryCharged = null;
+    const result = outcome?.result;
+    if (!result?.settled) {
+      game.settlement = { settled: false, missing: result?.missing, roomId };
+      return broadcastEconomy(room);
+    }
+    game.settlement = {
+      settled: true, roomId,
+      winner: {
+        playerId: winnerId, name: winner.name, delta: result.winner.delta,
+        streak: result.winner.streak, leagueBefore: result.winner.leagueBefore,
+        leagueAfter: result.winner.leagueAfter,
+      },
+      loser: { playerId: loserId, name: loser.name, delta: result.loser.delta },
+    };
+    broadcastEconomy(room);
+  } catch (err) {
+    console.error('סליקת משחק מדורג נכשלה:', err.message);
+    if (attempt < 3) {
+      const retry = setTimeout(() => {
+        if (room.entryCharged?.id === id) void settleSeriesMatch(room, { winnerId, loserId }, attempt + 1);
+      }, 2500 * (attempt + 1));
+      retry.unref();
+    }
+  }
+}
+
+async function refundUnfinishedRanked(room) {
+  const entry = room.entryCharged;
+  if (!entry) return;
+  room.pendingRankedRefund = true;
+  try {
+    await accounts.closeRankedEntry(entry.id, entry.userIds, refundProfiles);
+    if (room.entryCharged?.id === entry.id) room.entryCharged = null;
+  } catch (err) {
+    // Keep the durable receipt open. The recovery job can refund it later.
+    console.error('החזר דמי כניסה נכשל:', err.message);
+  }
+}
+
+async function recoverStaleEntries() {
+  if (!db.enabled()) return;
+  for (const entry of await accounts.staleRankedEntries()) {
+    const users = [entry.user_a, entry.user_b].filter(Boolean);
+    await accounts.closeRankedEntry(entry.id, users, refundProfiles);
+  }
+}
+
+function attachEconomyHooks(room) {
+  if (!room.game.ranked) return;
+  // Order persistence work even if a start, match end, and disconnect
+  // happen before the previous database operation has finished.
+  let pending = Promise.resolve();
+  const enqueue = (fn) => {
+    pending = pending.then(fn).catch(err => console.error('פעולת כלכלה נכשלה:', err));
+    return pending;
+  };
+  room.game.hooks.seriesStart = () => { enqueue(() => chargeSeriesEntries(room)); };
+  room.game.hooks.matchEnd = (_game, ids) => { enqueue(() => settleSeriesMatch(room, ids)); };
+  // שני המתמודדים נעלמו: אין מנצח, דמי הכניסה חוזרים והחדר יורד לידידות
+  room.game.hooks.abandon = () => {
+    enqueue(() => refundUnfinishedRanked(room));
+    room.game.ranked = null;
+    room.game.settlement = { settled: false, reason: 'abandoned' };
+  };
+  room.onDispose = () => enqueue(() => refundUnfinishedRanked(room));
+}
+
+async function handleHello(ws, msg) {
   const room = rooms.get(msg.code);
   if (!room) return send(ws, { t: 'error', message: 'קוד חדר לא נמצא', fatal: true });
 
-  ws.room = room;
-  room.attach(ws);
-
   if (msg.role === 'player') {
-    // חיבור חוזר: הטלפון זוכר את המזהה שלו, כדי לשרוד רענון או נעילת מסך
-    if (msg.playerId && room.game.players.has(msg.playerId)) {
-      ws.playerId = msg.playerId;
+    const oldPlayer = msg.playerId ? room.game.players.get(msg.playerId) : null;
+    const user = db.enabled() && typeof msg.token === 'string'
+      ? await accounts.userForToken(msg.token) : null;
+    if (ws.readyState !== 1) return;
+    const userId = user?.id || null;
+    if (room.rankedUsers && !room.rankedUsers.has(userId)) {
+      throw new Error('רק המשתמשים ששובצו רשאים להצטרף למשחק המדורג');
+    }
+    if (oldPlayer) {
+      if (oldPlayer.userId && oldPlayer.userId !== userId) throw new Error('צריך להתחבר מחדש לחשבון ששיחק בחדר');
+      ws.playerId = oldPlayer.id;
       room.game.setConnected(ws.playerId, true);
     } else {
-      try {
-        ws.playerId = room.game.addPlayer({ name: msg.name, categoryId: msg.categoryId });
-      } catch (err) {
-        return send(ws, { t: 'error', message: err.message, fatal: true });
+      if (room.rankedUsers && [...room.game.players.values()].some(p => p.userId === userId)) {
+        throw new Error('כבר הצטרפת למשחק הזה');
       }
-
+      ws.playerId = room.game.addPlayer({ name: msg.name, categoryId: msg.categoryId, userId });
     }
   }
 
+  ws.room = room;
+  room.attach(ws);
   send(ws, {
     t: 'joined',
     code: room.code,
@@ -412,7 +765,30 @@ heartbeat.unref();
 
 async function bootstrap() {
   await loadProgression;
-  await db.init();
+  if (await db.init()) {
+    const recover = () => recoverStaleEntries().catch(err => console.error('שחזור דמי כניסה נכשל:', err.message));
+    await recover();
+    setInterval(recover, 15 * 60 * 1000).unref();
+  }
+}
+
+// שירות חינמי ב-Render נרדם אחרי 15 דקות בלי תנועה נכנסת. פינג עצמי קבוע
+// בשעות הפעילות משאיר אותו ער כששחקנים צפויים, וחוסך שעות מכסה בלילה.
+// מופעל רק עם KEEPALIVE=1; חלון השעות ב-KEEPALIVE_START_HOUR/END_HOUR.
+if (process.env.KEEPALIVE === '1') {
+  const base = (process.env.KEEPALIVE_URL || process.env.RENDER_EXTERNAL_URL || '').replace(/\/+$/, '');
+  const startHour = Number(process.env.KEEPALIVE_START_HOUR || 8);
+  const endHour = Number(process.env.KEEPALIVE_END_HOUR || 23);
+  const tz = process.env.KEEPALIVE_TZ || 'Asia/Jerusalem';
+  if (base) {
+    const keepAliveTick = () => {
+      const hour = Number(new Intl.DateTimeFormat('en-GB', { hour: '2-digit', hour12: false, timeZone: tz }).format(new Date()));
+      if (hour < startHour || hour >= endHour) return;
+      fetch(`${base}/healthz`).catch(() => {});
+    };
+    setInterval(keepAliveTick, 10 * 60 * 1000).unref();
+    console.log(`  keep-alive פעיל: פינג כל 10 דקות, ${startHour}:00-${endHour}:00 (${tz})`);
+  }
 }
 
 if (require.main === module) {
@@ -459,4 +835,4 @@ if (require.main === module) {
   }));
 }
 
-module.exports = { app, server, rooms, content, db, bootstrap, lanAddress, lanAddresses, publicBase, hostedUrl, secure };
+module.exports = { app, server, rooms, matchmaker, content, db, bootstrap, recoverStaleEntries, lanAddress, lanAddresses, publicBase, hostedUrl, secure };

@@ -29,6 +29,10 @@ const DEFAULTS = {
   passLockMs: 3_000,
   pickTimeoutMs: 30_000,
   decisionTimeoutMs: 15_000,
+  // התנתקות באמצע משחק: אחרי חסד זה היריב המחובר מקבל ניצחון טכני.
+  disconnectGraceMs: 30_000,
+  // אחרי שאחד אישר המשך לסיבוב/חזרה למשחק, לשני יש זמן מוגבל ללחוץ.
+  readyTimeoutMs: 30_000,
   tickMs: 100,
   minGrid: 4,
   maxGrid: 9,
@@ -59,6 +63,10 @@ class Game {
     // 'duel' — דו־קרב עצמאי בין שני טלפונים, בלי לוח ובלי כיבוש.
     // 'board' — משחק הכיבוש המלא על לוח המשבצות.
     this.mode = config.mode === 'board' ? 'board' : 'duel';
+    // חדר מדורג: {roomId} מתוך economy.החדרים. null = משחק ידידות בלי סליקה.
+    this.ranked = config.ranked || null;
+    this.settlement = null; // נתוני הסליקה, ממולאים על ידי השרת אחרי match_end
+    this.hooks = config.hooks || {};
     this.code = null;
     this.phase = PHASES.LOBBY;
     this.players = new Map();
@@ -72,6 +80,10 @@ class Game {
     this.winnerId = null;
     this.history = [];
     this._timer = null;
+    this.pendingCategory = {}; // playerId -> קטגוריה למשחק הבא
+    this._dcTimers = new Map(); // playerId -> {at, timer}
+    this._readyTimer = null;
+    this._readyDeadlineAt = null;
     this._deadline = null;
     this._lastTickAt = null;
     this.readyIds = new Set();
@@ -81,7 +93,7 @@ class Game {
 
   // ---------------------------------------------------------------- שחקנים
 
-  addPlayer({ name, categoryId }) {
+  addPlayer({ name, categoryId, userId = null }) {
     if (this.phase !== PHASES.LOBBY) throw new Error('המשחק כבר התחיל');
     const capacity = this.mode === 'duel' ? 2 : this.config.maxGrid ** 2;
     if (this.players.size >= capacity) {
@@ -100,6 +112,7 @@ class Game {
 
     this.players.set(id, {
       id,
+      userId, // חשבון רשום — בסיס הסליקה הכלכלית. null אצל אורחים.
       name: String(name || 'מתמודד').slice(0, 24).trim() || 'מתמודד',
       categoryId: category,
       alive: true,
@@ -123,21 +136,150 @@ class Game {
     const p = this.players.get(id);
     if (!p) return;
     p.connected = connected;
+    if (connected) this._clearDisconnectTimer(id);
     if (!connected && this.mode === 'duel') {
       this.readyIds.clear();
       this.readinessEpoch++;
+      this._clearReadyTimer();
       if (this.phase === PHASES.DUEL_INTRO || this.phase === PHASES.DUEL) {
         this._resumePhase = this.phase;
         this._stopTimer();
         this._deadline = null;
         this.phase = 'duel_paused';
       }
+      if (this._seriesActive()) this._armDisconnectTimer(id);
     }
     this._publish();
   }
 
+  // ------------------------------------------- יציאה, התנתקות וניצחון טכני
+
+  /** סידרה פעילה: התחילה, שני מתמודדים, ועדיין לא הוכרעה. */
+  _seriesActive() {
+    return this.mode === 'duel' && this.series.round > 0 && !this.matchWinnerId
+      && this.phase !== PHASES.LOBBY && this.players.size === 2;
+  }
+
+  _armDisconnectTimer(id) {
+    if (this._dcTimers.has(id)) return;
+    const ms = this.config.disconnectGraceMs;
+    const at = Date.now() + ms;
+    const timer = setTimeout(() => {
+      this._dcTimers.delete(id);
+      this._onDisconnectExpired(id);
+    }, ms);
+    if (timer.unref) timer.unref();
+    this._dcTimers.set(id, { at, timer });
+  }
+
+  _clearDisconnectTimer(id) {
+    const t = this._dcTimers.get(id);
+    if (t) clearTimeout(t.timer);
+    this._dcTimers.delete(id);
+  }
+
+  _onDisconnectExpired(id) {
+    const p = this.players.get(id);
+    if (!p || p.connected || !this._seriesActive()) return;
+    const other = [...this.players.values()].find((x) => x.id !== id);
+    if (!other || !other.connected) {
+      // שניהם נעלמו: אין מנצח. המשחק נעצר והשרת מחזיר דמי כניסה.
+      for (const pid of [...this._dcTimers.keys()]) this._clearDisconnectTimer(pid);
+      this.hooks.abandon?.(this);
+      return this._publish();
+    }
+    this._forfeitMatch(id, 'disconnect');
+  }
+
+  _armReadyTimer() {
+    if (this._readyTimer || !this._seriesActive()) return;
+    const ms = this.config.readyTimeoutMs;
+    this._readyDeadlineAt = Date.now() + ms;
+    this._readyTimer = setTimeout(() => {
+      this._readyTimer = null;
+      this._readyDeadlineAt = null;
+      if (!this._seriesActive() || this.readyIds.size !== 1) return;
+      const idle = [...this.players.values()].find((x) => !this.readyIds.has(x.id));
+      if (idle && idle.connected) this._forfeitMatch(idle.id, 'timeout');
+    }, ms);
+    if (this._readyTimer.unref) this._readyTimer.unref();
+  }
+
+  _clearReadyTimer() {
+    if (this._readyTimer) clearTimeout(this._readyTimer);
+    this._readyTimer = null;
+    this._readyDeadlineAt = null;
+  }
+
+  /**
+   * משחק חדש בקטגוריה אחרת: כל שחקן יכול לבחור קטגוריה לעצמו, כל עוד היא
+   * שונה מזו של היריב (הנוכחית או שהוא כבר בחר). נכנס לתוקף ב־newMatch.
+   */
+  _chooseNextCategory(playerId, categoryId) {
+    if (!this.content.category(categoryId)) throw new Error('קטגוריה לא מוכרת');
+    const other = [...this.players.values()].find((p) => p.id !== playerId);
+    const otherCategory = this.pendingCategory[other?.id] || other?.categoryId;
+    if (otherCategory === categoryId) throw new Error('היריב כבר משחק בקטגוריה הזו, בחרו אחרת');
+    this.pendingCategory[playerId] = categoryId;
+  }
+
+  /** יציאה מכוונת: באמצע משחק פעיל זה הפסד טכני; בלובי פשוט עוזבים. */
+  leave(playerId) {
+    const p = this.players.get(playerId);
+    if (!p) return;
+    if (this._seriesActive()) return this._forfeitMatch(playerId, 'left');
+    if (this.phase === PHASES.LOBBY) return this.removePlayer(playerId);
+    p.connected = false;
+    this._publish();
+  }
+
+  /** ניצחון טכני ליריב: המשחק כולו מוכרע, כולל סליקה כלכלית רגילה. */
+  _forfeitMatch(loserId, reason) {
+    if (!this._seriesActive() || !this.players.has(loserId)) return;
+    const winnerId = [...this.players.keys()].find((id) => id !== loserId);
+    const duel = this.duel;
+    this._stopTimer();
+    this._deadline = null;
+    this._clearReadyTimer();
+    for (const pid of [...this._dcTimers.keys()]) this._clearDisconnectTimer(pid);
+    this.readyIds.clear();
+    this.readinessEpoch++;
+
+    this.series.wins[winnerId] = Math.max(this.series.wins[winnerId] || 0, this.config.matchWins);
+    this.matchWinnerId = winnerId;
+    this.winnerId = winnerId;
+    this.controlId = winnerId;
+    this.duel = null;
+    this.lastResult = {
+      duelId: duel?.id || null,
+      winnerId,
+      loserId,
+      challengerId: duel?.challengerId || null,
+      defenderId: duel?.defenderId || null,
+      conquered: 0,
+      round: this.series.round,
+      categoryId: duel?.categoryId || null,
+      categoryName: duel?.category?.name || '',
+      inheritedCategory: null,
+      missedAnswer: null,
+      lastTurn: null,
+      clocks: duel ? { ...duel.clocks } : {},
+      perPlayer: duel?.perPlayer || {},
+      rounds: duel?.rounds || [],
+      surrenderedBy: null,
+      technical: reason, // 'left' | 'disconnect' | 'timeout'
+      matchOver: true,
+      decider: false,
+    };
+    this.history.push(this.lastResult);
+    this._log({ type: 'technical_win', winnerId, loserId, reason });
+    this.phase = PHASES.FINISHED;
+    this.hooks.matchEnd?.(this, { winnerId, loserId, technical: reason });
+    this._publish();
+  }
+
   /** Only explicit, current consent from each connected player can advance a duel. */
-  requestReady(playerId, action, epoch) {
+  requestReady(playerId, action, epoch, categoryId = null) {
     if (this.mode !== 'duel') throw new Error('אישור משותף קיים בדו־קרב');
     if (!this.players.get(playerId)?.connected) throw new Error('רק מתמודד מחובר יכול לאשר');
     if (epoch !== this.readinessEpoch) throw new Error('המצב השתנה — אשרו שוב');
@@ -148,8 +290,13 @@ class Game {
     if (this.players.size !== 2 || [...this.players.values()].some(p => !p.connected)) {
       throw new Error('ממתינים ששני המתמודדים יהיו מחוברים');
     }
+    if (action === 'newmatch' && categoryId && !this.ranked) this._chooseNextCategory(playerId, categoryId);
     this.readyIds.add(playerId);
-    if (this.readyIds.size < 2) return this._publish();
+    if (this.readyIds.size < 2) {
+      if (action === 'resume' || action === 'rematch') this._armReadyTimer();
+      return this._publish();
+    }
+    this._clearReadyTimer();
     this.readyIds.clear();
     this.readinessEpoch++;
     if (action === 'start') return this.start();
@@ -192,6 +339,7 @@ class Game {
       this.series.round = 1;
       for (const id of this.players.keys()) this.series.wins[id] = 0;
       this._log({ type: 'game_start', mode: 'duel', players: 2 });
+      this.hooks.seriesStart?.(this);
       return this._beginDuel(challenger, defender);
     }
 
@@ -323,11 +471,25 @@ class Game {
     this._beginDuel(this.controlId, options[Math.floor(this.rand() * options.length)]);
   }
 
+  /**
+   * במשחק מדורג הקטגוריה נקבעת אקראית לכל סיבוב מבין כל הקטגוריות, בלי
+   * בחירה של השחקנים, כדי שאף אחד לא יתמחה. לא חוזרים על הקטגוריה של
+   * הסיבוב הקודם כשיש ברירה.
+   */
+  _randomRankedCategory() {
+    const taken = new Set(this._lastRankedCategory ? [this._lastRankedCategory] : []);
+    const id = this.content.pickCategory(taken, this.rand);
+    this._lastRankedCategory = id;
+    return id;
+  }
+
   _beginDuel(challengerId, defenderId, { categoryId = null, decider = false } = {}) {
     const defender = this.players.get(defenderId);
     // סיבוב מכריע מתנהל בקטגוריה אקראית שלא שייכת לאף מתמודד — אחרת
     // הדו־קרב מתנהל כרגיל בקטגוריה של המותקף
-    const effectiveCategoryId = categoryId || defender.categoryId;
+    const effectiveCategoryId = this.ranked
+      ? this._randomRankedCategory()
+      : (categoryId || defender.categoryId);
     const deck = this.content.deck(effectiveCategoryId, this.rand);
 
     this.duel = {
@@ -395,8 +557,7 @@ class Game {
     duel.live = { verdict: result.verdict, heard: result.heard, score: result.score };
 
     if (result.verdict === 'correct') {
-      this._scoreCorrect(playerId, result);
-      return { verdict: 'correct' };
+      return this._scoreCorrect(playerId, result) ? { verdict: 'correct' } : null;
     }
     if (result.verdict === 'near') {
       duel.perPlayer[playerId].nearMisses++;
@@ -415,6 +576,7 @@ class Game {
   _scoreCorrect(playerId, result) {
     const duel = this.duel;
     this._tick();
+    if (this.phase !== PHASES.DUEL) return false;
     const elapsed = Date.now() - duel.itemShownAt;
     const p = duel.perPlayer[playerId];
     p.correct++;
@@ -457,6 +619,7 @@ class Game {
     duel.activeId = playerId === duel.challengerId ? duel.defenderId : duel.challengerId;
     this._nextItem();
     this._publish();
+    return true;
   }
 
   /** ויתור על תמונה — השעון ממשיך לרוץ שלוש שניות עד התמונה הבאה. */
@@ -467,6 +630,7 @@ class Game {
     if (Date.now() < duel.passLockUntil) return;
 
     this._tick();
+    if (this.phase !== PHASES.DUEL) return;
     const p = duel.perPlayer[playerId];
     p.passes++;
     p.streak = 0;
@@ -556,7 +720,7 @@ class Game {
 
     // ניצח המותקף — הוא יורש את הקטגוריה של המאתגר
     let inheritedCategory = null;
-    if (winnerId === duel.defenderId) {
+    if (winnerId === duel.defenderId && !this.ranked) {
       inheritedCategory = this.players.get(duel.challengerId).categoryId;
       winner.categoryId = inheritedCategory;
     }
@@ -618,7 +782,10 @@ class Game {
     // פורמט המשחק: ראשון לשני ניצחונות. 2:0 מספיק; אם אחרי שני סיבובים
     // התוצאה 1:1 — הסיבוב השלישי מכריע בקטגוריה אקראית.
     const matchOver = this.series.wins[winnerId] >= this.config.matchWins;
-    if (matchOver) this.matchWinnerId = winnerId;
+    if (matchOver) {
+      this.matchWinnerId = winnerId;
+      this.hooks.matchEnd?.(this, { winnerId, loserId });
+    }
 
     this.lastResult = {
       duelId: duel.id,
@@ -693,6 +860,11 @@ class Game {
 
     this.series = { round: 0, wins: {} };
     for (const id of this.players.keys()) this.series.wins[id] = 0;
+    for (const [id, categoryId] of Object.entries(this.pendingCategory)) {
+      const p = this.players.get(id);
+      if (p && this.content.category(categoryId)) p.categoryId = categoryId;
+    }
+    this.pendingCategory = {};
     this.matchWinnerId = null;
     this.winnerId = null;
     this.lastResult = null;
@@ -700,6 +872,9 @@ class Game {
     const [challengerId, defenderId] = shuffle([...this.players.keys()], this.rand);
     this.series.round = 1;
     this._log({ type: 'match_start', mode: 'duel', players: 2 });
+    // משחק חדש מול אותו יריב — סידרה חדשה, דמי כניסה חדשים
+    this.settlement = null;
+    this.hooks.seriesStart?.(this);
     return this._beginDuel(challengerId, defenderId);
   }
 
@@ -815,10 +990,20 @@ class Game {
       phase: this.phase,
       mode: this.mode,
       quick: !!this.config.quick,
-      readiness: { epoch: this.readinessEpoch, playerIds: [...this.readyIds] },
+      pendingCategory: this.pendingCategory,
+      randomCategories: !!this.ranked,
+      readiness: {
+        epoch: this.readinessEpoch,
+        playerIds: [...this.readyIds],
+        deadlineMs: this._readyDeadlineAt ? Math.max(0, this._readyDeadlineAt - Date.now()) : null,
+      },
+      // ספירה לאחור עד ניצחון טכני לשחקן שהתנתק (מילישניות שנותרו)
+      disconnectMs: Object.fromEntries([...this._dcTimers].map(([id, t]) => [id, Math.max(0, t.at - Date.now())])),
       series: this.series,
       matchWins: this.config.matchWins,
       matchWinnerId: this.matchWinnerId,
+      ranked: this.ranked,
+      settlement: this.settlement,
       code: this.code,
       gridSize: this.gridSize,
       tiles: this.tiles.map((t) => t.ownerId),
@@ -859,7 +1044,7 @@ class Game {
         live: duel.live,
         lastTurn: duel.lastTurn,
         transcript: duel.transcripts[duel.activeId] || '',
-        item: duel.item ? { image: duel.item.image, text: duel.item.text || null, credit: duel.item.credit || null, source: duel.item.source || null } : null,
+        item: duel.item ? { image: duel.item.image, imageFallback: duel.item.imageFallback || null, text: duel.item.text || null, credit: duel.item.credit || null, source: duel.item.source || null } : null,
         score: {
           [duel.challengerId]: duel.perPlayer[duel.challengerId].correct,
           [duel.defenderId]: duel.perPlayer[duel.defenderId].correct,
@@ -892,6 +1077,8 @@ class Game {
 
   dispose() {
     this._stopTimer();
+    this._clearReadyTimer();
+    for (const pid of [...this._dcTimers.keys()]) this._clearDisconnectTimer(pid);
   }
 }
 

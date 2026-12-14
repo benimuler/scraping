@@ -135,6 +135,34 @@ test('משחק מהיר משבץ שני ממתינים לאותו חדר, ומכ
   assert.equal(mm.status(stale.ticket), null);
 });
 
+test('שיבוץ מדורג: ממתינים לחדרים שונים לא מזווגים, וחדר מדורג מקבל ווידג׳ט סליקה', () => {
+  const created = [];
+  const rooms = { create: (config) => { const r = { code: 'ROOM' + created.length, config }; created.push(r); return r; } };
+  let now = 1_000;
+  const mm = new Matchmaker(rooms, () => now);
+  const hooked = [];
+  mm.onRoomCreated = (room) => hooked.push(room);
+
+  const friendly = mm.join({ name: 'דנה', roomId: null });
+  assert.equal(friendly.status, 'waiting');
+  const classic = mm.join({ name: 'יוסי', roomId: 'classic', userId: 'u1' });
+  assert.equal(classic.status, 'waiting', 'ממתין לחדר אחר לא נזוג עם משחק הידידות');
+  const advanced = mm.join({ name: 'רוני', roomId: 'advanced', userId: 'u2' });
+  assert.equal(advanced.status, 'waiting', 'קלאסי ומתקדם הם חדרים נפרדים');
+  assert.equal(created.length, 0, 'אף חדר לא נפתח בלי זוג באותו חדר');
+
+  const classic2 = mm.join({ name: 'מאיה', roomId: 'classic', userId: 'u3' });
+  assert.equal(classic2.status, 'matched');
+  assert.equal(created.length, 1);
+  assert.deepEqual(created[0].config.ranked, { roomId: 'classic' }, 'החדר נוצר כמדורג');
+  assert.equal(hooked.length, 1, 'ווידג׳ט הסליקה חובר בעת יצירת החדר');
+
+  // שני הממתינים שנותרו (ידידות + מתקדם) עדיין בתור
+  const advanced2 = mm.join({ name: 'נועה', roomId: 'advanced', userId: 'u4' });
+  assert.equal(advanced2.status, 'matched');
+  assert.deepEqual(created[1].config.ranked, { roomId: 'advanced' });
+});
+
 test('קטגוריות התמונות נטענות עם תמונה אמיתית וקרדיט', () => {
   const photoCats = content.list().filter((c) => c.id.startsWith('photo-'));
   assert.ok(photoCats.length >= 15, `ציפיתי להרחבה משמעותית, נמצאו ${photoCats.length}`);
@@ -142,8 +170,46 @@ test('קטגוריות התמונות נטענות עם תמונה אמיתית 
   for (const { id } of photoCats) {
     const cat = content.category(id);
     for (const item of cat.items) {
-      assert.ok(item.image?.startsWith('https://'), `${id}: תמונה אמיתית ולא כיתוב — ${item.answer}`);
+      // תמונה אמיתית: מקומית (/img/) עם מקור https לגיבוי, או עדיין מרוחקת
+      const real = item.image?.startsWith('https://')
+        || (item.image?.startsWith('/img/') && item.imageFallback?.startsWith('https://'));
+      assert.ok(real, `${id}: תמונה אמיתית ולא כיתוב — ${item.answer}`);
       assert.ok(item.credit, `${id}: קרדיט חסר — ${item.answer}`);
     }
   }
+});
+
+test('localized duel photos keep their public fallback and attribution', () => {
+  const { game } = makeDuel();
+  try {
+    game.start();
+    fastForward(game);
+    game.duel.item = {
+      image: '/img/photo.jpg', imageFallback: 'https://upload.wikimedia.org/photo.jpg',
+      credit: 'Photographer · CC BY 4.0', source: 'https://commons.wikimedia.org/wiki/File:Photo.jpg',
+      answer: 'private answer',
+    };
+    const item = game.snapshot().duel.item;
+    assert.equal(item.image, '/img/photo.jpg');
+    assert.equal(item.imageFallback, 'https://upload.wikimedia.org/photo.jpg');
+    assert.equal(item.credit, 'Photographer · CC BY 4.0');
+    assert.equal(item.answer, undefined);
+  } finally {
+    game.dispose();
+  }
+});
+
+test('matched players have the same time to retrieve their room, even after a long wait', () => {
+  const { TICKET_TTL_MS } = require('../server/matchmaking');
+  let now = 1000;
+  const matcher = new Matchmaker({ create: () => ({ code: 'ABCD' }) }, () => now);
+  const first = matcher.join({ name: 'דנה' });
+  now += TICKET_TTL_MS - 1;
+  const second = matcher.join({ name: 'יוסי' });
+  now += 2;
+  assert.deepEqual(matcher.status(first.ticket), { status: 'matched', code: 'ABCD' });
+  assert.deepEqual(matcher.status(second.ticket), { status: 'matched', code: 'ABCD' });
+  now += TICKET_TTL_MS;
+  assert.equal(matcher.status(first.ticket), null);
+  assert.equal(matcher.status(second.ticket), null);
 });

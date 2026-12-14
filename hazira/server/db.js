@@ -48,7 +48,36 @@ const SCHEMA = `
   );
 
   CREATE INDEX IF NOT EXISTS duels_by_user ON duels (user_id, played_at DESC);
+  CREATE TABLE IF NOT EXISTS purchases (
+    token      text PRIMARY KEY,
+    user_id    uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    product_id text NOT NULL,
+    order_id   text,
+    coins      integer NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT now()
+  );
+
+  ALTER TABLE users ADD COLUMN IF NOT EXISTS email text;
+  ALTER TABLE users ADD COLUMN IF NOT EXISTS google_sub text;
+  ALTER TABLE users ALTER COLUMN password_hash DROP NOT NULL;
+  CREATE UNIQUE INDEX IF NOT EXISTS users_email_key ON users (lower(email)) WHERE email IS NOT NULL;
+  CREATE UNIQUE INDEX IF NOT EXISTS users_google_sub_key ON users (google_sub) WHERE google_sub IS NOT NULL;
+  ALTER TABLE purchases ADD COLUMN IF NOT EXISTS energy integer NOT NULL DEFAULT 0;
+  ALTER TABLE purchases ADD COLUMN IF NOT EXISTS gems integer NOT NULL DEFAULT 0;
+
   CREATE INDEX IF NOT EXISTS sessions_by_user ON sessions (user_id);
+
+  CREATE TABLE IF NOT EXISTS ranked_entries (
+    id uuid PRIMARY KEY,
+    user_a uuid REFERENCES users(id) ON DELETE SET NULL,
+    user_b uuid REFERENCES users(id) ON DELETE SET NULL,
+    cost jsonb NOT NULL,
+    state text NOT NULL CHECK (state IN ('open', 'settled', 'refunded')),
+    opened_at timestamptz NOT NULL DEFAULT now(),
+    closed_at timestamptz
+  );
+  CREATE INDEX IF NOT EXISTS ranked_entries_open ON ranked_entries (opened_at) WHERE state = 'open';
+
 `;
 
 let pool = null;
@@ -91,10 +120,26 @@ async function query(text, params = []) {
   return pool.query(text, params);
 }
 
+async function transaction(fn) {
+  if (!ready) throw new Error('מסד הנתונים לא זמין');
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const result = await fn(client);
+    await client.query('COMMIT');
+    return result;
+  } catch (err) {
+    await client.query('ROLLBACK').catch(() => {});
+    throw err;
+  } finally {
+    client.release();
+  }
+}
+
 async function close() {
   if (pool) await pool.end();
   pool = null;
   ready = false;
 }
 
-module.exports = { init, enabled, query, close, SCHEMA };
+module.exports = { init, enabled, query, transaction, close, SCHEMA };

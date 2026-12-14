@@ -30,7 +30,7 @@ const screens = {
 // שכבות שנפתחות מעל המשחק. הן לא חלק מזרימת המשחק, ולכן כפתור החזרה של
 // הטלפון סוגר אותן במקום לצאת מהאפליקציה.
 const overlays = {
-  trophies: $('s-trophies'), history: $('s-history'), board: $('s-board'),
+  trophies: $('s-trophies'), history: $('s-history'), board: $('s-board'), store: $('s-store'),
 };
 
 const STORAGE_KEY = 'hazira:session';
@@ -53,7 +53,9 @@ let deadlineAt = 0;
 
 // ------------------------------------------------------------- מיקרופון
 
-let micWanted = false;
+const MIC_KEY = 'hazira:mic-wanted';
+let micWanted = (() => { try { return localStorage.getItem(MIC_KEY) === '1'; } catch { return false; } })();
+function rememberMic() { try { localStorage.setItem(MIC_KEY, micWanted ? '1' : '0'); } catch { /* אחסון חסום */ } }
 
 const listener = createListener({
   onTranscript: (text, isFinal) => net?.send({ t: 'speech', transcript: text, isFinal }),
@@ -62,10 +64,17 @@ const listener = createListener({
     if (s === 'idle') { micOn = false; }
     if (s === 'denied') {
       micWanted = false;
+      rememberMic();
       micOn = false;
       toast('אין הרשאת מיקרופון — אפשר להקליד תשובות במקום');
     }
     if (s === 'unsupported') toast('הדפדפן לא תומך בזיהוי דיבור — הקלידו תשובות');
+    if (s.startsWith('error:')) {
+      micOn = false;
+      micWanted = false;
+      rememberMic();
+      toast('זיהוי הדיבור לא זמין כרגע — אפשר להקליד תשובות');
+    }
     updateMicUi();
   },
 });
@@ -73,9 +82,10 @@ const listener = createListener({
 function setMic(on, { keepWanted = false } = {}) {
   if (on) {
     micWanted = true;
+    rememberMic();
     listener.start();
   } else {
-    if (!keepWanted) micWanted = false;
+    if (!keepWanted) { micWanted = false; rememberMic(); }
     listener.stop();
     micOn = false;
   }
@@ -105,9 +115,242 @@ const stored = readStored();
 $('f-code').value = (params.get('code') || stored.code || '').toUpperCase();
 $('f-name').value = stored.name || '';
 // במשחק מהיר אין קוד — היריב משובץ אוטומטית מול שחקן אקראי אחר שמחכה
-if (quickMode) { $('code-field').hidden = true; $('f-code').required = false; }
+if (quickMode) { $('code-field').hidden = true; $('f-code').required = false; $('join-submit').hidden = true; }
 
+// ------------------------------------------------ חדרים מדורגים במשחק מהיר
+//
+// משתמש מחובר רואה את כרטיסי החדרים של מנגנון הגביעים והמטבעות; אורח
+// ממשיך במשחק הידידות הרגיל בלי שינוי. חדר נועל כשהוא סגור בשרת, כשהוא
+// עוד לא נפתח לשחקן, או כשאין כיסוי לדמי הכניסה.
+let quickRoomId = null;
+let economyConfig = null;
+
+// ⚡ ברקים: השרת שולח כמה יש ובעוד כמה זמן יחזור הבא; הלקוח רק סופר לאחור.
+let energyBase = { key: '', at: 0 };
+function energyNow() {
+  const max = economyConfig?.energyMax ?? 6;
+  const regen = economyConfig?.energyRegenMs ?? 1800000;
+  let e = Number.isFinite(profile.energy) ? profile.energy : max;
+  const key = `${e}|${profile.energyNextInMs}`;
+  if (energyBase.key !== key) energyBase = { key, at: Date.now() };
+  let next = Number.isFinite(profile.energyNextInMs) ? profile.energyNextInMs : 0;
+  if (e < max && next > 0) {
+    let left = next - (Date.now() - energyBase.at);
+    while (left <= 0 && e < max) { e += 1; left += regen; }
+    next = e >= max ? 0 : left;
+  } else next = 0;
+  return { energy: e, nextMs: next };
+}
+function energyLabel() {
+  const { energy, nextMs } = energyNow();
+  const m = Math.floor(nextMs / 60000), s = Math.floor((nextMs % 60000) / 1000);
+  return { energy, timer: nextMs > 0 ? `${m}:${String(s).padStart(2, '0')}` : '' };
+}
+function renderEnergyChip() {
+  const el = $('chip-energy');
+  if (!el) return;
+  el.hidden = !account;
+  if (!account) return;
+  const { energy, timer } = energyLabel();
+  $('chip-bolts').textContent = String(energy);
+  $('chip-bolt-timer').textContent = timer ? `· עוד ${timer}` : '';
+}
+setInterval(() => { renderEnergyChip(); if (!document.hidden && energyNow().energy !== energyShown) { energyShown = energyNow().energy; renderRankedRooms(); } }, 1000);
+let energyShown = -1;
+
+async function loadRankedRooms() {
+  if (!quickMode || !account) return;
+  try {
+    economyConfig = await (await fetch('/api/economy')).json();
+  } catch { return; }
+  if (!economyConfig?.rooms) return;
+  renderRankedRooms();
+}
+
+// ------------------------------------------- קניית מטבעות (Google Play)
+// מופיע רק באפליקציית ה-TWA שהותקנה מהחנות, וכשהשרת מוגדר לרכישות.
+// המחיר המוצג הוא תמיד זה ש-Google מחזירה, לא מספר שלנו.
+let digitalGoods = null;
+async function renderBuyCoins() {
+  const box = $('buy-coins');
+  if (!box) return;
+  const cfg = economyConfig?.billing;
+  if (!cfg?.enabled || !cfg.packs.length || !('getDigitalGoodsService' in window)) { box.hidden = true; return; }
+  try {
+    digitalGoods = digitalGoods || await window.getDigitalGoodsService('https://play.google.com/billing');
+    const details = await digitalGoods.getDetails(cfg.packs.map((p) => p.id));
+    box.innerHTML = details.map((d) => {
+      const price = new Intl.NumberFormat('he-IL', { style: 'currency', currency: d.price.currency }).format(d.price.value);
+      const pk = cfg.packs.find((p) => p.id === d.itemId) || {};
+      const what = `${pk.gems} קריסטלים`;
+      return `<button type="button" class="btn ghost block" data-pack="${esc(d.itemId)}">${what} · ${esc(price)}</button>`;
+    }).join('');
+    box.hidden = !details.length;
+  } catch { box.hidden = true; }
+}
+
+$('buy-coins')?.addEventListener('click', async (e) => {
+  const btn = e.target.closest('[data-pack]');
+  if (!btn || !digitalGoods) return;
+  btn.disabled = true;
+  try {
+    const request = new PaymentRequest(
+      [{ supportedMethods: 'https://play.google.com/billing', data: { sku: btn.dataset.pack } }],
+      { total: { label: 'Total', amount: { currency: 'USD', value: '0' } } },
+    );
+    const response = await request.show();
+    const { purchaseToken } = response.details;
+    const res = await fetch('/api/me/purchase', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${auth.getToken()}` },
+      body: JSON.stringify({ productId: btn.dataset.pack, purchaseToken }),
+    });
+    const out = await res.json();
+    if (res.ok) {
+      await response.complete('success');
+      profile = { ...profile, coins: out.coins, gems: out.gems, energy: out.energy, energyNextInMs: out.energyNextInMs };
+      toast(out.gemsAdded ? `נוספו ${out.gemsAdded} קריסטלים` : 'הרכישה הושלמה');
+    } else {
+      await response.complete('fail');
+      toast(out.error || 'הרכישה לא הושלמה');
+    }
+  } catch { /* המשתמש ביטל את הרכישה */ }
+  btn.disabled = false;
+  renderRankedRooms();
+  const chip = $('chip-coins'); if (chip) chip.textContent = String(profile.coins | 0);
+  const gchip = $('chip-gems'); if (gchip) gchip.textContent = String(profile.gems | 0);
+});
+
+function renderDailyClaim() {
+  const box = $('daily-claim');
+  if (!box || !economyConfig?.dailyCoins) return;
+  const claimed = profile.lastDailyClaimDay === economyConfig.today;
+  const len = economyConfig.dailyStreakLen || 7;
+  const y = new Date(Date.parse(`${economyConfig.today}T00:00:00Z`) - 86400000).toISOString().slice(0, 10);
+  const alive = claimed || profile.lastDailyClaimDay === y;
+  const done = alive ? (profile.dailyStreak | 0) % len || (alive && (profile.dailyStreak | 0) ? len : 0) : 0;
+  box.hidden = false;
+  $('daily-streak').innerHTML = `<div class="streak-label" style="flex-basis:100%">רצף ${done}/${len} · יום ${len}: 🔷 ${economyConfig.dailyStreakBonusGems}</div>` +
+    Array.from({ length: len }, (_, i) => `<i class="${i === len - 1 ? 'gift ' : ''}${i < done ? 'on' : ''}"></i>`).join('');
+  $('daily-streak').style.flexWrap = 'wrap';
+  const btn = $('daily-btn');
+  btn.disabled = claimed;
+  btn.textContent = claimed ? '🎁 נאסף, עד מחר' : `🎁 פרס יומי: ${economyConfig.dailyCoins} מטבעות`;
+}
+
+$('daily-btn')?.addEventListener('click', async () => {
+  const btn = $('daily-btn');
+  btn.disabled = true;
+  try {
+    const res = await fetch('/api/me/daily', { method: 'POST', headers: { authorization: `Bearer ${auth.getToken()}` } });
+    const out = await res.json();
+    if (res.ok) {
+      profile = { ...profile, ...(out.profile || { coins: out.coins, lastDailyClaimDay: out.day }) };
+      toast(out.gems ? `קיבלת ${out.amount} מטבעות 🪙 ועוד ${out.gems} קריסטלים 🔷` : `קיבלת ${out.amount} מטבעות 🪙`);
+    } else {
+      if (res.status === 409 && out.day) profile = { ...profile, lastDailyClaimDay: out.day };
+      toast(out.error || 'לא הצלחנו לאסוף עכשיו');
+    }
+  } catch { toast('אין חיבור, נסו שוב'); }
+  renderRankedRooms();
+  updateChips();
+});
+
+// במשחק מדורג אין בחירת קטגוריה: היא אקראית בכל סיבוב
+function syncCategoryField() {
+  const sel = $('f-cat');
+  const field = sel?.closest('.field');
+  if (field) field.hidden = !!(quickMode && quickRoomId);
+}
+
+function renderRankedRooms() {
+  if (!economyConfig?.rooms) return;
+  $('rooms-field').hidden = false;
+  renderDailyClaim();
+  renderBuyCoins();
+  syncCategoryField();
+  const myHighest = profile.highestTrophyPoints | 0;
+  const myCoins = profile.coins | 0;
+  const cards = [{ friendly: true }, ...economyConfig.rooms, ...(economyConfig.events || []).map((e) => ({ ...e, isEvent: true }))];
+  const cost = economyConfig.rankedEnergyCost || 2;
+  let evHeaderDone = false;
+  $('room-cards').innerHTML = cards.map((r) => {
+    if (r.friendly) {
+      return `<button type="button" class="room-card ${!quickRoomId ? 'on' : ''}" data-room="">
+        ${roomArt('friendly')}<div class="body"><div class="rc-head"><b>משחק חבר</b></div>
+        <div class="pr"><div class="prize">בחינם</div></div></div></button>`;
+    }
+    let head = '';
+    if (r.isEvent && !evHeaderDone) { evHeaderDone = true; head = '<div class="room-section">אירוע מיוחד</div>'; }
+    const tickets = profile.tickets | 0;
+    const lockedReason = r.isEvent
+      ? (!r.active ? `האירוע נפתח בעוד ${fmtCountdown(r.startsInMs)}`
+        : tickets < r.entryTickets ? 'חסר כרטיס, אפשר לקנות בחנות'
+        : energyNow().energy < cost ? `חסר ⚡ — הבא בעוד ${energyLabel().timer || '0:00'}` : null)
+      : !r.available ? 'נסגר זמנית'
+      : myHighest < r.unlockTrophies ? `נפתח ב-${r.unlockTrophies} 🏆`
+      : energyNow().energy < cost ? `חסר ⚡ — הבא בעוד ${energyLabel().timer || '0:00'}`
+      : myCoins < r.entryCoins ? `חסרים 🪙 ${r.entryCoins - myCoins}` : null;
+    const prize = r.isEvent
+      ? `<span>${ICON.star}</span>${r.winPoints}`
+      : `<span>${ICON.coin}</span>${r.winCoins}<span>${ICON.trophy}</span>${r.winTrophies}`;
+    const entry = r.isEvent
+      ? `${ICON.ticket}${r.entryTickets}<span>${ICON.bolt}</span>${cost}`
+      : `${ICON.coin}${r.entryCoins}<span>${ICON.bolt}</span>${cost}`;
+    const timer = r.isEvent && r.active ? `<span class="count">נסגר בעוד ${fmtCountdown(r.endsInMs)}</span>` : '';
+    return `${head}<button type="button" class="room-card ${quickRoomId === r.id ? 'on' : ''} ${lockedReason ? 'locked' : ''}" data-room="${r.id}" ${lockedReason ? 'disabled' : ''}>
+      ${roomArt(r.id)}
+      <div class="body"><div class="rc-head"><b>${esc(r.nameHe)}</b>${lockedReason ? '<span>🔒</span>' : timer}</div>
+      <div class="pr"><div class="prize"><div><small>פרס</small>${prize}</div></div><div class="entry"><div><small>כניסה</small>${entry}</div></div></div>
+      ${lockedReason ? `<span class="lock">${lockedReason}</span>` : ''}</div>
+    </button>`;
+  }).join('');
+}
+
+function fmtCountdown(ms) {
+  const m = Math.max(0, Math.floor((ms || 0) / 60000));
+  const d = Math.floor(m / 1440), h = Math.floor((m % 1440) / 60);
+  return d ? `${d} ימים ו-${h} שע׳` : h ? `${h} שע׳ ו-${m % 60} דק׳` : `${m} דק׳`;
+}
+
+// אייקונים מקוריים (SVG), כדי שהמראה אחיד בכל מכשיר
+const svg = (inner) => `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true">${inner}</svg>`;
+const ICON = {
+  coin: svg('<circle cx="12" cy="12" r="10" fill="#ffb81f"/><circle cx="12" cy="12" r="7" fill="#ffe066"/><path d="M12 7l1.6 3.4 3.4.4-2.5 2.3.7 3.5L12 14.8 8.8 16.6l.7-3.5L7 10.8l3.4-.4z" fill="#e0920b"/>'),
+  trophy: svg('<path d="M7 3h10v6a5 5 0 01-10 0z" fill="#ffc83d"/><path d="M7 5H3v2a4 4 0 004 4M17 5h4v2a4 4 0 01-4 4" fill="none" stroke="#ffc83d" stroke-width="2"/><rect x="10.5" y="14" width="3" height="4" fill="#e0920b"/><rect x="7" y="18" width="10" height="3" rx="1.5" fill="#ffc83d"/>'),
+  bolt: svg('<path d="M13.5 2L5 13.5h5.5L9.5 22 19 9.5h-5.7z" fill="#5ee0ff" stroke="#1b9ed1" stroke-width="1"/>'),
+  gem: svg('<path d="M12 22L2.5 9 6 3h12l3.5 6z" fill="#b57bff"/><path d="M2.5 9h19L12 22zM9 3l-1.5 6L12 22 16.5 9 15 3" fill="#e0c6ff" opacity=".55"/>'),
+  star: svg('<path d="M12 2l3 6.5 7 .8-5.2 4.8 1.5 7L12 17.5 5.7 21l1.5-7L2 9.3l7-.8z" fill="#ffe066" stroke="#e0920b" stroke-width="1"/>'),
+  ticket: svg('<path d="M3 7h18v3a2 2 0 000 4v3H3v-3a2 2 0 000-4z" fill="#ff7ab0"/><path d="M14 7v10" stroke="#fff" stroke-width="1.5" stroke-dasharray="2 2"/>'),
+};
+
+// ציורי כותרת לכרטיסי החדרים: צורות גאומטריות מקוריות בשכבות
+const ART = {
+  friendly: ['#4fd1c5', '#2b78e4', '<circle cx="70" cy="40" r="22" fill="#fff" opacity=".25"/><circle cx="110" cy="40" r="22" fill="#fff" opacity=".4"/><rect x="230" y="14" width="46" height="46" rx="10" fill="#fff" opacity=".3" transform="rotate(10 253 37)"/>'],
+  classic: ['#ffb347', '#ff5e62', '<path d="M0 74 60 20l50 54zM90 74l60-44 70 44z" fill="#fff" opacity=".28"/><circle cx="262" cy="26" r="14" fill="#fff" opacity=".6"/>'],
+  advanced: ['#a24bff', '#4a1dbd', '<path d="M40 60l14-40 14 40zM110 60l14-30 14 30z" fill="#fff" opacity=".3"/><circle cx="240" cy="34" r="22" fill="none" stroke="#fff" stroke-width="5" opacity=".5"/><circle cx="240" cy="34" r="9" fill="#ffe066"/>'],
+  sprint: ['#ff4f9a', '#ffb81f', '<path d="M80 6L40 44h26l-8 28 44-42H78z" fill="#fff" opacity=".6"/><path d="M200 20h60M190 40h80M210 60h50" stroke="#fff" stroke-width="6" stroke-linecap="round" opacity=".4"/>'],
+};
+function roomArt(id) {
+  const [c1, c2, shapes] = ART[id] || ART.classic;
+  const gid = `g-${id}`;
+  return `<svg class="art" viewBox="0 0 300 74" preserveAspectRatio="xMidYMid slice" aria-hidden="true"><defs><linearGradient id="${gid}" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="${c1}"/><stop offset="1" stop-color="${c2}"/></linearGradient></defs><rect width="300" height="74" fill="url(#${gid})"/>${shapes}</svg>`;
+}
+
+$('room-cards').addEventListener('click', (e) => {
+  const btn = e.target.closest('[data-room]');
+  if (!btn || btn.disabled) return;
+  quickRoomId = btn.dataset.room || null;
+  syncCategoryField();
+  renderRankedRooms();
+  // לחיצה על כרטיס החדר נכנסת ישר לזירה, בלי כפתור נוסף
+  if (quickMode && !joinBusy) { joinBusy = true; $('join-form').requestSubmit(); setTimeout(() => { joinBusy = false; }, 1500); }
+});
+let joinBusy = false;
+
+let allCategories = [];
 fetch('/api/categories').then((r) => r.json()).then((cats) => {
+  allCategories = cats;
   $('f-cat').innerHTML = '<option value="">שהמערכת תבחר בשבילי</option>' +
     cats.map((c) => `<option value="${c.id}">${c.name}</option>`).join('');
 });
@@ -128,6 +371,7 @@ function join({ code, name, categoryId, playerId }) {
   net = connect({
     role: 'player',
     code, name, categoryId, playerId,
+    token: auth.getToken(),
     on: {
       joined: (msg) => {
         writeStored({ code, name, playerId: msg.playerId });
@@ -164,10 +408,11 @@ async function startQuickMatch(name, categoryId) {
   quickJoin = { name, categoryId };
   $('join-error').hidden = true;
   try {
+    const token = auth.getToken();
     const res = await fetch('/api/quickmatch', {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ name, categoryId }),
+      headers: { 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}) },
+      body: JSON.stringify({ name, categoryId: quickRoomId ? null : categoryId, roomId: quickRoomId }),
     });
     const out = await res.json();
     if (!res.ok) throw new Error(out.error || 'לא הצלחתי להצטרף לתור');
@@ -225,6 +470,7 @@ async function bootstrap() {
     account = session.user;
     profile = session.profile || emptyProfile(session.user.displayName);
     $('f-name').value = account.displayName;
+    loadRankedRooms();
   }
 
   // חיבור חוזר אוטומטי לחדר השמור — רק כשאין בכתובת כוונה אחרת.
@@ -255,25 +501,64 @@ function openAuth(mode) {
   $('auth-title').textContent = mode === 'register' ? 'הרשמה' : 'כניסה';
   $('auth-submit').textContent = mode === 'register' ? 'הרשמה' : 'כניסה';
   $('a-pass').autocomplete = mode === 'register' ? 'new-password' : 'current-password';
+  const reg = mode === 'register';
+  $('email-field').hidden = !reg;
+  $('a-email').required = reg;
+  $('a-pass-hint').hidden = !reg;
+  $('a-user-hint').hidden = !reg;
+  $('a-user').maxLength = reg ? 20 : 254;
+  $('a-user-label').textContent = reg ? 'שם משתמש' : 'שם משתמש או מייל';
   $('auth-error').hidden = true;
   show('auth');
+  setupGoogle();
+}
+
+function afterLogin(out) {
+  account = out.user;
+  profile = out.profile || emptyProfile(out.user.displayName);
+  loadRankedRooms();
+  $('f-name').value = account.displayName;
+  show('join');
+}
+
+let googleReady = false;
+async function setupGoogle() {
+  if (googleReady) return;
+  const st = await auth.authStatus();
+  if (!st.googleClientId) return;
+  try {
+    await new Promise((resolve, reject) => {
+      const sc = document.createElement('script');
+      sc.src = 'https://accounts.google.com/gsi/client';
+      sc.onload = resolve; sc.onerror = reject;
+      document.head.appendChild(sc);
+    });
+    window.google.accounts.id.initialize({
+      client_id: st.googleClientId,
+      callback: async (resp) => {
+        try { afterLogin(await auth.googleLogin(resp.credential)); }
+        catch (err) { $('auth-error').textContent = err.message; $('auth-error').hidden = false; }
+      },
+    });
+    window.google.accounts.id.renderButton($('g-btn'), { theme: 'outline', size: 'large', text: 'continue_with', locale: 'he', width: 280 });
+    $('g-box').hidden = false;
+    googleReady = true;
+  } catch { /* בלי גוגל נשארים עם מייל */ }
 }
 
 $('auth-form').addEventListener('submit', async (e) => {
   e.preventDefault();
   const submit = $('auth-submit');
   const username = $('a-user').value.trim();
+  const email = $('a-email').value.trim();
   const password = $('a-pass').value;
   submit.disabled = true;
 
   try {
     const out = authMode === 'register'
-      ? await auth.register({ username, password, displayName: username })
+      ? await auth.register({ username, password, displayName: username, email })
       : await auth.login({ username, password });
-    account = out.user;
-    profile = out.profile || emptyProfile(out.user.displayName);
-    $('f-name').value = account.displayName;
-    show('join');
+    afterLogin(out);
   } catch (err) {
     $('auth-error').textContent = err.message;
     $('auth-error').hidden = false;
@@ -286,8 +571,11 @@ bootstrap();
 
 // ------------------------------------------------------------------ מצב
 
+let stateAt = 0;
 function applyState(next) {
   state = next;
+  stateAt = performance.now();
+  for (const id of ['wait-note', 'ready-note']) { const e = $(id); if (e) delete e.dataset.base; }
   deadlineAt = performance.now() + (next.deadlineInMs || 0);
   me = next.me;
   if (!me) return;
@@ -341,7 +629,9 @@ function routeDuel() {
 
 function show(name) {
   for (const [key, el] of Object.entries(screens)) el.hidden = key !== name;
-  if (name !== 'duel') setMic(false);
+  // יוצאים ממסך הדו־קרב (סיבוב הסתיים, המתנה): המיקרופון נעצר אבל הבחירה
+  // נשמרת, והוא נדלק שוב לבד כשמגיע התור שלי: בלי לבקש הפעלה בכל פעם
+  if (name !== 'duel') { setMic(false, { keepWanted: true }); lastActiveId = null; }
   // משתמש רשום משחק בשם החשבון שלו, כך שההיסטוריה והשיאים מתייחסים לאותו אדם
   $('name-field').hidden = !!account;
   $('open-account').hidden = !accountsAvailable;
@@ -386,6 +676,53 @@ $('open-history').addEventListener('click', async () => {
 });
 $('history-back').addEventListener('click', () => closeOverlay());
 
+// ------------------------------------------------------------------ חנות
+const itemIcon = (k) => ({ energy: ICON.bolt, coins: ICON.coin, tickets: ICON.ticket })[k];
+const curIcon = (c) => ({ gems: ICON.gem, coins: ICON.coin })[c];
+function renderStore() {
+  const cfg = economyConfig;
+  if (!cfg?.store) { $('store-body').innerHTML = '<p class="muted">החנות לא זמינה כרגע.</p>'; return; }
+  const bal = $('store-balances');
+  const { energy } = energyNow();
+  bal.innerHTML = `<span>${ICON.bolt} ${energy}</span><span>${ICON.gem} ${profile.gems | 0}</span><span>${ICON.coin} ${profile.coins | 0}</span><span>${ICON.ticket} ${profile.tickets | 0}</span>`;
+  const sec = (title, kind) => {
+    const items = cfg.store.filter((i) => i.kind === kind);
+    return `<h3 class="store-sec">${title}</h3><div class="store-grid">${items.map((i) => {
+      const [cur, price] = Object.entries(i.cost)[0];
+      const poor = (profile[cur] | 0) < price;
+      return `<button type="button" class="store-item" data-item="${esc(i.id)}" ${poor ? 'disabled' : ''}>
+        <span class="amt">+${i.amount}</span><span class="ico">${itemIcon(kind)}</span>
+        <span class="price">${price}${curIcon(cur)}</span></button>`;
+    }).join('')}</div>`;
+  };
+  const billing = economyConfig.billing;
+  const gemsNote = billing?.enabled ? '' : '<p class="store-note">קניית קריסטלים בכסף תיפתח בקרוב.</p>';
+  $('store-body').innerHTML = `<div id="buy-gems"></div>${gemsNote}${sec('אנרגיה', 'energy')}${sec('מטבעות', 'coins')}${sec('כרטיסי אירוע', 'tickets')}`;
+}
+
+function openStore() {
+  if (!account) { toast('החנות זמינה למשתמשים רשומים'); return; }
+  renderStore();
+  showOverlay('store');
+}
+document.querySelectorAll('[data-store]').forEach((b) => b.addEventListener('click', openStore));
+$('store-back').addEventListener('click', () => closeOverlay());
+$('store-body').addEventListener('click', async (e) => {
+  const btn = e.target.closest('[data-item]');
+  if (!btn || btn.disabled) return;
+  btn.disabled = true;
+  try {
+    const res = await fetch('/api/me/store/buy', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${auth.getToken()}` },
+      body: JSON.stringify({ itemId: btn.dataset.item }),
+    });
+    const out = await res.json();
+    if (res.ok) { profile = { ...profile, ...out.profile }; toast('נקנה ✓'); } else toast(out.error || 'הקנייה נכשלה');
+  } catch { toast('אין חיבור, נסו שוב'); }
+  renderStore(); updateChips(); renderRankedRooms();
+});
+
 $('open-board').addEventListener('click', async () => {
   showOverlay('board');
   renderLeaderboard(await fetchLeaderboard());
@@ -410,14 +747,24 @@ async function fetchHistory() {
   }
 }
 
+let boardBy = 'trophies';
+
 async function fetchLeaderboard() {
   if (!accountsAvailable) return { players: [], unavailable: true };
   try {
-    return { players: (await auth.leaderboard(25)).players };
+    return { by: boardBy, players: (await auth.leaderboard(25, boardBy)).players };
   } catch (err) {
-    return { players: [], error: err.message };
+    return { by: boardBy, players: [], error: err.message };
   }
 }
+
+$('board-tabs').addEventListener('click', async (e) => {
+  const btn = e.target.closest('[data-by]');
+  if (!btn || btn.dataset.by === boardBy) return;
+  boardBy = btn.dataset.by;
+  for (const b of $('board-tabs').querySelectorAll('button')) b.classList.toggle('on', b === btn);
+  renderLeaderboard(await fetchLeaderboard());
+});
 
 function renderHistory({ duels, local, error }) {
   const list = $('history-list');
@@ -446,7 +793,7 @@ function renderHistory({ duels, local, error }) {
   }).join('');
 }
 
-function renderLeaderboard({ players, unavailable, error }) {
+function renderLeaderboard({ players, unavailable, error, by = 'trophies' }) {
   const list = $('board-list');
   if (unavailable) {
     list.innerHTML = '<p class="empty-note">טבלת השיאים דורשת חשבון — היא אינה זמינה כרגע.</p>';
@@ -463,9 +810,11 @@ function renderLeaderboard({ players, unavailable, error }) {
       <span class="rank">${p.rank}</span>
       <span>
         <b>${esc(p.name)}</b>
-        <span>${p.wins} ניצחונות · ${p.duels} דו־קרבות · 🏆 ${p.trophies}</span>
+        <span>${by === 'xp'
+          ? `${p.wins} ניצחונות · ${p.duels} דו־קרבות`
+          : `${p.rankedWins || 0} ניצחונות מדורגים`}</span>
       </span>
-      <span class="xp">${p.xp}</span>
+      <span class="xp">${by === 'xp' ? p.xp : `🏆 ${p.trophyPoints || 0}`}</span>
     </div>`).join('');
 }
 
@@ -487,6 +836,14 @@ function pushLocalHistory(entry) {
   } catch { /* מצב פרטי */ }
 }
 
+function updateChips() {
+  if (!account) return;
+  $('chip-coins').textContent = String(profile.coins | 0);
+  $('chip-points').textContent = String(profile.trophyPoints | 0);
+  $('chip-gems').textContent = String(profile.gems | 0);
+  renderEnergyChip();
+}
+
 /** הסרגל מיותר בתוך דו־קרב — שם כל פיקסל שייך לתמונה ולשעון. */
 function renderTopbar(screen) {
   // מוסתר רק בדו־קרב, שם כל פיקסל שייך לתמונה ולשעון, ובמסכי הכניסה
@@ -499,6 +856,15 @@ function renderTopbar(screen) {
   $('chip-level').textContent = `רמה ${p.level}`;
   $('chip-bar').style.width = `${Math.round(p.ratio * 100)}%`;
   $('chip-trophies').textContent = `🏆 ${Object.keys(profile.trophies).length}`;
+  // יתרות המשחק המדורג מוצגות רק למשתמשים מחוברים — אצל אורחים אין סליקה
+  $('chip-economy').hidden = !account;
+  $('chip-gemsbtn').hidden = !account;
+  if (account) $('chip-gems').textContent = String(profile.gems | 0);
+  renderEnergyChip();
+  if (account) {
+    $('chip-coins').textContent = String(profile.coins | 0);
+    $('chip-points').textContent = String(profile.trophyPoints | 0);
+  }
 }
 
 function renderTrophies() {
@@ -559,7 +925,7 @@ const playerById = (id) => state.players.find((p) => p.id === id) || null;
 function renderWait() {
   show('wait');
   $('wait-name').textContent = me.name;
-  $('wait-cat').textContent = me.category;
+  $('wait-cat').textContent = state.ranked ? 'קטגוריה אקראית בכל סיבוב' : me.category;
 
   const duelMode = state.mode === 'duel';
   const quickRoom = !!state.quick;
@@ -646,13 +1012,65 @@ $('wait-start').addEventListener('click', (e) => {
 
 // יציאה מהזירה: ניתוק, מחיקת החדר השמור וחזרה לדף הבית — היציאה היחידה
 // מחדר שהיריב עזב, וגם הדרך לצאת מחיפוש אקראי שנתקע.
-$('wait-leave').addEventListener('click', () => {
+function goHome() {
   try { net?.close(); } catch { /* כבר סגור */ }
   net = null;
   writeStored({});
   inviteDrawn = false;
   location.href = '/';
-});
+}
+
+// משחק מדורג או סידרה באמצע: עזיבה היא הפסד טכני. אחרת זו סתם יציאה.
+function seriesInProgress() {
+  return state?.mode === 'duel' && state.players?.length === 2
+    && !state.matchWinnerId && (state.series?.round || 0) > 0 && state.phase !== 'lobby';
+}
+
+function leaveGame() {
+  if (seriesInProgress()) {
+    const ranked = state.ranked ? ' דמי הכניסה לא יוחזרו ותאבד גביעים.' : '';
+    if (!confirm(`לעזוב את כל המשחק? זה הפסד טכני במשחק כולו והיריב מנצח.${ranked}`)) return;
+    net?.send({ t: 'leave' });
+    // נותנים להודעה לצאת לפני סגירת החיבור
+    setTimeout(goHome, 300);
+    return;
+  }
+  net?.send({ t: 'leave' });
+  setTimeout(goHome, 150);
+}
+
+$('wait-leave').addEventListener('click', leaveGame);
+$('btn-leave-match').addEventListener('click', leaveGame);
+$('over-leave').addEventListener('click', leaveGame);
+
+// ספירות לאחור: ניצחון טכני אחרי התנתקות, ומגבלת זמן ללחיצת אישור
+function countdownText() {
+  if (!state || !stateAt) return '';
+  const elapsed = performance.now() - stateAt;
+  const oppId = opponent()?.id;
+  const dc = oppId != null ? state.disconnectMs?.[oppId] : null;
+  if (dc != null) return ` הניצחון הטכני שלך בעוד ${Math.max(0, Math.ceil((dc - elapsed) / 1000))} שניות אם היריב לא יחזור.`;
+  const mineDc = me ? state.disconnectMs?.[me.id] : null;
+  if (mineDc != null) return ` חזרו תוך ${Math.max(0, Math.ceil((mineDc - elapsed) / 1000))} שניות או שהמשחק יוכרע ליריב.`;
+  const rd = state.readiness?.deadlineMs;
+  if (rd != null) {
+    const left = Math.max(0, Math.ceil((rd - elapsed) / 1000));
+    return state.readiness.playerIds.includes(me?.id)
+      ? ` ליריב נותרו ${left} שניות ללחוץ, אחרת אתה מנצח טכנית.`
+      : ` לחצו תוך ${left} שניות, אחרת המשחק יוכרע ליריב.`;
+  }
+  return '';
+}
+setInterval(() => {
+  if (!state) return;
+  const w = $('wait-note'); const r = $('ready-note');
+  for (const el of [w, r]) {
+    if (!el || el.closest('[hidden]')) continue;
+    const base = el.dataset.base ?? el.textContent;
+    el.dataset.base = base;
+    el.textContent = base + countdownText();
+  }
+}, 1000);
 
 function renderIntro() {
   show('intro');
@@ -750,6 +1168,12 @@ function renderDuel() {
   if (src !== currentItem) {
     currentItem = src;
     if (duel.item?.image) {
+      const imgEl = $('d-image');
+      imgEl.onerror = () => {
+        const fb = duel.item?.imageFallback;
+        if (fb && imgEl.src !== fb) { imgEl.src = fb; return; }
+        toast('התמונה לא נטענה, אפשר לדלג עליה');
+      };
       $('d-image').src = duel.item.image;
       $('d-image').hidden = false;
     } else {
@@ -780,8 +1204,9 @@ function renderDuel() {
 
 $('btn-pass').addEventListener('click', () => net.send({ t: 'pass' }));
 
+// הכנעת סיבוב: מפסידים רק את הסיבוב הנוכחי, המשחק (הטובים משלושה) נמשך
 $('btn-surrender').addEventListener('click', () => {
-  if (confirm('להיכנע בדו־קרב? הניצחון בסיבוב הולך ליריב.')) {
+  if (confirm('להכניע את הסיבוב הזה? הנקודה של הסיבוב הולכת ליריב, והמשחק נמשך.')) {
     net.send({ t: 'surrender' });
   }
 });
@@ -875,11 +1300,17 @@ function renderOver() {
     const surrendered = result?.surrenderedBy
       ? ` · ${result.surrenderedBy === me.id ? 'נכנעת' : `${esc(playerById(result.surrenderedBy)?.name || 'היריב')} נכנע`}`
       : '';
+    const techText = { left: 'עזב את המשחק', disconnect: 'התנתק ולא חזר בזמן', timeout: 'לא לחץ בזמן' };
+    const loserName = result?.loserId === me.id ? 'אתה' : (playerById(result?.loserId)?.name || 'היריב');
+    if (result?.technical) {
+      $('over-sub').textContent = `ניצחון טכני · ${loserName} ${techText[result.technical] || 'עזב'}`;
+    } else
     $('over-sub').innerHTML = result
       ? `${esc(result.categoryName)}${result.decider ? ' (מכריע אקראי)' : ''} · ${result.surrenderedBy ? 'הכרעה בהכנעה' : `השעון של ${esc(playerById(result.loserId)?.name || '')} נגמר`}`
         + (result.missedAnswer && !result.surrenderedBy ? `<br><span class="missed">התשובה הייתה: ${esc(result.missedAnswer)}</span>` : '')
       : '';
     renderSeries();
+    renderSettlement(matchOver);
     renderReward(result);
     // ריאנץ' רק אחרי שהשרת סגר את הסיבוב, ורק כל עוד המשחק לא הוכרע
     $('btn-rematch').hidden = state.phase !== 'finished' || matchOver;
@@ -890,6 +1321,7 @@ function renderOver() {
       : mineReady ? 'אישרת מוכנות. ממתינים לאישור היריב.'
       : state.readiness?.playerIds.length ? 'היריב מוכן. אשרו כדי להתחיל ספירה לאחור.'
       : (matchOver ? 'נדרש אישור משניכם לפני משחק חדש.' : 'נדרש אישור משניכם לפני הסיבוב הבא.');
+    renderNextCategory(matchOver && state.phase === 'finished', mineReady);
     $('btn-newmatch').disabled = !!mineReady || !bothConnected;
     $('btn-newmatch').textContent = mineReady ? 'ממתינים לאישור היריב' : 'אני מוכן למשחק חדש מול אותו יריב';
     $('btn-rematch').disabled = !!mineReady || !bothConnected;
@@ -908,7 +1340,7 @@ function renderOver() {
       : 'הודחת מהמשחק';
     $('over-sub').textContent = state.phase === 'finished' && !won
       ? `הזוכה: ${playerById(state.winnerId)?.name || '—'}`
-      : `${me.tiles} משבצות · ${me.category}`;
+      : `${me.tiles} משבצות · ${state.ranked ? 'קטגוריות אקראיות' : me.category}`;
   }
   renderMiniBoard($('over-board'));
 
@@ -928,6 +1360,47 @@ function renderOver() {
   ];
   $('over-stats').innerHTML = rows
     .map(([k, v]) => `<div><span>${k}</span><span>${v}</span></div>`).join('');
+}
+
+/**
+ * תצוגת הסליקה של משחק מדורג: מטבעות, גביעים, רצף ועליית ליגה. הנתונים
+ * מגיעים מהשרת אחרי ההכרעה; הפרופיל המקומי מתרענן כדי שהצ׳יפים ישקפו
+ * את היתרה החדשה.
+ */
+function renderSettlement(matchOver) {
+  const box = $('settlement');
+  const st = state.settlement;
+  if (!st || !matchOver) { box.hidden = true; return; }
+  box.hidden = false;
+  if (!st.settled) {
+    box.innerHTML = '<div class="settle-note muted">הסליקה המדורגת לא בוצעה — המשחק נספר כמשחק ידידות.</div>';
+    return;
+  }
+  const won = st.winner.playerId === me.id;
+  const mine = won ? st.winner : st.loser;
+  const lines = [];
+  if (mine.delta.coins) lines.push(`<div class="settle-line" dir="ltr">🪙 ${mine.delta.coins > 0 ? '+' : ''}${mine.delta.coins}</div>`);
+  if (mine.delta.trophies) lines.push(`<div class="settle-line" dir="ltr">🏆 ${mine.delta.trophies > 0 ? '+' : ''}${mine.delta.trophies}</div>`);
+  if (mine.delta.eventPoints) lines.push(`<div class="settle-line" dir="ltr">⭐ +${mine.delta.eventPoints}</div>`);
+  if (won && mine.streak >= 2) lines.push(`<div class="settle-line">🔥 רצף ${mine.streak}</div>`);
+  if (won && mine.leagueAfter && mine.leagueBefore?.id !== mine.leagueAfter?.id) {
+    lines.push(`<div class="settle-line up">🎖️ עלית לליגת ${esc(mine.leagueAfter.nameHe)}</div>`);
+  }
+  box.innerHTML = lines.join('');
+  refreshEconomyProfile();
+}
+
+/** מושך את היתרות העדכניות מהשרת אחרי סליקה ומרענן את הצ׳יפים. */
+async function refreshEconomyProfile() {
+  if (!account) return;
+  try {
+    const session = await auth.me();
+    if (session?.profile) {
+      profile = session.profile;
+      renderTopbar('over');
+      renderRankedRooms();
+    }
+  } catch { /* הרענון הבא יצליח */ }
 }
 
 /**
@@ -985,7 +1458,7 @@ function renderReward(result) {
   $('reward-unlocked').innerHTML = (shown.unlocked || []).map((t, i) => `
     <div class="trophy-pop" style="animation-delay:${i * 140 + 200}ms">
       <span class="ico">${t.icon}</span>
-      <span><b>גביע חדש — ${esc(t.name)}</b><span>${esc(t.desc)}</span></span>
+      <span><b>הישג חדש — ${esc(t.name)}</b><span>${esc(t.desc)}</span></span>
     </div>`).join('');
 
   renderTopbar('over');
@@ -1066,10 +1539,31 @@ $('btn-rematch').addEventListener('click', (e) => {
   setTimeout(() => { button.disabled = false; }, 1500);
 });
 
+// בחירת קטגוריה שונה למשחק הבא: הרשימה נבנית פעם אחת לכל משחק שהוכרע,
+// כדי שהבחירה לא תתאפס בכל עדכון מצב
+let nextCatBuiltFor = null;
+function renderNextCategory(show, mineReady) {
+  const field = $('next-cat-field');
+  field.hidden = !show || !allCategories.length || !!state.ranked || !!state.randomCategories;
+  if (field.hidden) { nextCatBuiltFor = null; return; }
+  const sel = $('next-cat');
+  const key = `${state.code}:${state.history?.length ?? state.lastResult?.duelId}:${me.id}`;
+  const rivalCat = state.players.find((p) => p.id !== me.id)?.categoryId;
+  const mineNow = state.players.find((p) => p.id === me.id)?.categoryId;
+  if (nextCatBuiltFor !== key) {
+    nextCatBuiltFor = key;
+    sel.innerHTML = allCategories
+      .map((c) => `<option value="${c.id}" ${c.id === mineNow ? 'selected' : ''}>${esc(c.name)}${c.id === mineNow ? ' (הנוכחית)' : ''}</option>`).join('');
+  }
+  for (const opt of sel.options) opt.disabled = opt.value === rivalCat;
+  sel.disabled = !!mineReady;
+}
+
 $('btn-newmatch').addEventListener('click', (e) => {
   const button = e.currentTarget;
   button.disabled = true;
-  net.send({ t: 'newmatch', epoch: state.readiness?.epoch });
+  const chosen = !$('next-cat-field').hidden ? $('next-cat').value : null;
+  net.send({ t: 'newmatch', epoch: state.readiness?.epoch, categoryId: chosen });
   setTimeout(() => { button.disabled = false; }, 1500);
 });
 

@@ -163,3 +163,11 @@ test('אות בודדת מוקלדת: מדויקת בלבד, בלי התנגשו
   // בקול ב' עדיין לא מתקבלת על בית
   assert.equal(judge('ב', bet).verdict, 'none');
 });
+
+test('QA: תשובה מוקלדת עם גרש/גרשיים או ספרה/אות לטינית בסוף מתקבלת', () => {
+  const { prepareItem } = require('../server/judge');
+  for (const [answer, typed] of [['ניז׳ר', 'ניז׳ר'], ['אזרבייג׳ן', 'אזרבייג׳ן'], ['דנ״א', 'דנ״א'], ['סכו״ם', 'סכו״ם'], ['מיראז 3', 'מיראז 3'], ['מאדאם X', 'מאדאם X']]) {
+    const r = judge(typed, prepareItem({ text: 'x', answer, aliases: [] }), { typed: true });
+    assert.equal(r.verdict, 'correct', `${answer} -> ${r.verdict}`);
+  }
+});

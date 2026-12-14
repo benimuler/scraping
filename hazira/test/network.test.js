@@ -13,7 +13,10 @@ const iface = (address, internal = false) => [{ family: 'IPv4', address, interna
 
 function withInterfaces(interfaces, fn) {
   const original = os.networkInterfaces;
-  os.networkInterfaces = () => interfaces;
+  os.networkInterfaces = () => {
+    if (interfaces instanceof Error) throw interfaces;
+    return interfaces;
+  };
   delete require.cache[require.resolve('../server/index.js')];
   try {
     return fn(require('../server/index.js'));
@@ -166,5 +169,12 @@ test('הודעת העלייה מזהה סביבה מתארחת', () => {
     } finally {
       delete process.env.RENDER_EXTERNAL_URL;
     }
+  });
+});
+
+test('room URLs still work when OS interface enumeration is unavailable', () => {
+  withInterfaces(new Error('network interface enumeration denied'), ({ lanAddresses, publicBase }) => {
+    assert.deepEqual(lanAddresses(), []);
+    assert.match(publicBase({ headers: { host: 'localhost' } }), /^http:\/\/localhost:\d+$/);
   });
 });

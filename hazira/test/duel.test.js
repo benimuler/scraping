@@ -206,3 +206,25 @@ test('קטגוריה שלא קיימת לא מפילה את הדו־קרב', () 
   assert.ok(game.duel.item, 'נבנתה חפיסה');
   game.dispose();
 });
+
+test('answers and passes arriving after clock expiry do not mutate the completed round', (t) => {
+  for (const action of ['answer', 'pass']) {
+    const { game } = makeDuel();
+    t.after(() => game.dispose());
+    game.start();
+    fastForward(game);
+    const duel = game.duel;
+    const active = duel.activeId;
+    const originalCursor = duel.cursor;
+    duel.clocks[active] = 1;
+    game._lastTickAt = Date.now() - 50;
+    const result = action === 'answer' ? game.submitText(active, duel.item.answer) : game.pass(active);
+    if (action === 'answer') assert.equal(result, null);
+    assert.equal(game.lastResult.loserId, active);
+    assert.equal(duel.cursor, originalCursor);
+    assert.equal(duel.activeId, active);
+    assert.equal(duel.rounds.length, 0);
+    assert.equal(duel.perPlayer[active].correct, 0);
+    assert.equal(duel.perPlayer[active].passes, 0);
+  }
+});

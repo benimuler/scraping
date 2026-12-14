@@ -1,4 +1,5 @@
 'use strict';
+const { ROOMS } = require('./economy');
 
 const { randomUUID } = require('crypto');
 
@@ -18,19 +19,40 @@ class Matchmaker {
     this.tickets = new Map();
   }
 
-  /** מצטרף לתור. אם מישהו כבר מחכה — משבץ את שניהם לחדר חדש. */
-  join({ name, categoryId = null }) {
+  /**
+   * מצטרף לתור. אם מישהו כבר מחכה — משבץ את שניהם לחדר חדש.
+   * roomId הוא חדר מדורג מתוך economy.החדרים (null = משחק ידידות בלי
+   * תשלום); שני שחקנים משובצים רק אם הם מחכים לאותו חדר.
+   */
+  join({ name, categoryId = null, roomId = null, userId = null }) {
     this.sweep();
     for (const waiting of this.tickets.values()) {
       if (waiting.code) continue; // כבר שובץ לחדר, ממתין שהלקוח יתחבר
-      const room = this.rooms.create({ mode: 'duel', autoStart: true, quick: true });
+      if ((waiting.roomId || null) !== (roomId || null)) continue;
+      // אותו חשבון בשתי לשוניות לא משובץ מול עצמו (אחרת אפשר לחלוב גביעים
+      // מהפסד וניצחון של אותו משתמש). הבקשה השנייה מקבלת את הכרטיס שכבר ממתין.
+      if (userId && waiting.userId === userId) {
+        return { ticket: [...this.tickets].find(([, e]) => e === waiting)[0], status: 'waiting' };
+      }
+      const room = this.rooms.create({
+        mode: 'duel',
+        autoStart: true,
+        quick: true,
+        ranked: roomId ? { roomId } : null,
+        ...(roomId && ROOMS[roomId]?.clockMs ? { clockMs: ROOMS[roomId].clockMs } : {}),
+      });
+      const matchedAt = this.now();
       waiting.code = room.code;
+      waiting.createdAt = matchedAt;
+      if (roomId) room.rankedUsers = new Set([waiting.userId, userId]);
       const ticket = randomUUID();
-      this.tickets.set(ticket, { name, categoryId, code: room.code, createdAt: this.now() });
+      this.tickets.set(ticket, { name, categoryId, roomId: roomId || null, userId, code: room.code, createdAt: matchedAt });
+      // השרת מחבר לחדר המדורג את ווידג'טי הסליקה (כניסה, הכרעה, החזר)
+      this.onRoomCreated?.(room);
       return { ticket, status: 'matched', code: room.code };
     }
     const ticket = randomUUID();
-    this.tickets.set(ticket, { name, categoryId, code: null, createdAt: this.now() });
+    this.tickets.set(ticket, { name, categoryId, roomId: roomId || null, userId, code: null, createdAt: this.now() });
     return { ticket, status: 'waiting' };
   }
 

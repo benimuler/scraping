@@ -160,11 +160,19 @@ function prepareAnswer(raw) {
   return { raw: String(raw), ...f, words: tokens.length, needs };
 }
 
+/** הערך המספרי של התשובה (ספרות בכינוי, או מילות מספר), או null. */
+function itemNumber(item) {
+  const digits = (item.aliases || []).find((a) => /^\d{1,4}$/.test(String(a).trim()));
+  if (digits !== undefined) return Number(String(digits).trim());
+  return null; // בלי כינוי ספרתי הפריט אינו מספרי (למשל שעון: "תשע שלושים וחמש")
+}
+
 /** מכין פריט תוכן פעם אחת, כדי לא לנרמל מחדש בכל צ'אנק של דיבור. */
 function prepareItem(item) {
   const accepted = [item.answer, ...(item.aliases || [])].filter(Boolean);
   return {
     ...item,
+    _number: itemNumber(item),
     _accepted: accepted.map(prepareAnswer),
     _maxWords: Math.max(1, ...accepted.map((a) => tokenize(a).length)),
     _rivals: (item.rivals || []).map(prepareAnswer),
@@ -349,11 +357,29 @@ function judge(transcript, preparedItem, { typed = false } = {}) {
       return { verdict: 'correct', score: 1, matched: item.answer, heard: last };
     }
     // אות בודדת מוקלדת היא מדויקת או כלום: בלי הומופונים ובלי מרחק עריכה
-    if (last && last.length === 1) {
+    // "ניז׳ר" או "דנ״א" מתפצלות בנרמול לאות בודדת בסוף: הכלל הזה מופעל רק
+    // כשהמילה האחרונה שהוקלדה היא באמת אות אחת (בלי גרש/גרשיים)
+    const typedWord = String(transcript).trim().split(/\s+/).pop().replace(/[׳״'"`’‘“”]/g, '');
+    if (last && last.length === 1 && typedWord.length === 1 && /[א-ת]/.test(typedWord)) {
       const exact = item._accepted.some((a) => a.exact === last);
       return exact
         ? { verdict: 'correct', score: 1, matched: item.answer, heard: last }
         : { verdict: 'none', score: 0, matched: null, heard: last };
+    }
+  }
+  // תשובה מספרית: כל צורה נכונה של המספר (זכר/נקבה, ספרות) מתקבלת.
+  // החלון הארוך ביותר שהוא מספר קובע, כך ש"עשרים ואחד" אינו "עשרים".
+  if (item._number !== null && item._number !== undefined) {
+    const { parseNumber } = require('./hebrew-number');
+    const tokens = tokenize(transcript);
+    for (let len = Math.min(6, tokens.length); len >= 1; len--) {
+      const value = parseNumber(tokens.slice(-len).join(' '));
+      if (value === null) continue;
+      if (value === item._number) {
+        return { verdict: 'correct', score: 1, matched: item.answer, heard: tokens.slice(-len).join(' ') };
+      }
+      // נאמר מספר אחר: זו לא התשובה, ואין טעם בהשוואת מחרוזות מקורבת
+      return { verdict: 'none', score: 0, matched: null, heard: tokens.slice(-len).join(' ') };
     }
   }
   const windows = tailWindows(transcript, item._maxWords);

@@ -104,6 +104,9 @@ export function createListener({ lang = 'he-IL', onTranscript, onState, throttle
       onState?.('denied');
       return;
     }
+    // network / audio-capture / language-not-supported לא יתוקנו בניסיון חוזר:
+    // בלי עצירה כאן onend היה מפעיל מחדש כל 120ms בלי סוף (לולאה שמציפה את הדפדפן)
+    wantListening = false;
     onState?.(`error:${event.error}`);
   };
 

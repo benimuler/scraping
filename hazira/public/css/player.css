@@ -121,6 +121,20 @@ h2 { font-size: 1.5rem; margin: 0; }
 .item .lock { color: var(--warn); }
 .item .lock b { font-size: 2.6rem; font-variant-numeric: tabular-nums; }
 .item .waiting-veil { color: var(--muted); font-size: 1.1rem; }
+/* תור היריב: התמונה נשארת חדה ומלאה, רק תווית קטנה בפינה (בלי כיסוי) */
+.item .waiting-veil {
+  inset: auto 8px 8px 8px;
+  background: none;
+  pointer-events: none;
+  place-content: end center;
+}
+.item .waiting-veil span {
+  background: rgba(10, 13, 22, .82);
+  color: #e8ecf8;
+  padding: 4px 14px;
+  border-radius: 999px;
+  font-size: .95rem;
+}
 
 .listen-box { display: grid; gap: 8px; }
 .listen-head { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: .85rem; }
@@ -449,3 +463,67 @@ h2 { font-size: 1.5rem; margin: 0; }
 #intro-countdown { font-size:3rem;color:var(--accent,#ffd43b); }
 
 #intro-countdown { font-size:clamp(1.6rem,7vw,2.5rem);white-space:nowrap; }
+
+
+/* ------------------------------------------ חדרים מדורגים וסליקה */
+
+.room-cards { display: grid; gap: 8px; }
+.room-card {
+  text-align: right; padding: 10px 12px; border-radius: 12px;
+  border: 2px solid rgba(120, 120, 160, .35); background: inherit;
+  display: grid; gap: 2px; cursor: pointer; font: inherit; color: inherit;
+}
+.room-card.on { border-color: #4a7cff; }
+.room-card:disabled { opacity: .55; cursor: not-allowed; }
+.room-card span { font-size: .85em; opacity: .8; }
+.room-card .lock { color: #c0392b; opacity: 1; }
+
+.chip.econ { cursor: default; }
+.chip.econ b { font-weight: 700; }
+
+.settlement {
+  display: flex; gap: 14px; justify-content: center; align-items: baseline;
+  font-size: 1.15rem; font-weight: 700; margin: 8px 0; flex-wrap: wrap;
+}
+.settlement .settle-line.up { color: #2e8b57; }
+.settlement .settle-note { font-size: .85rem; font-weight: 400; }
+
+.board-tabs { display: flex; gap: 8px; margin-bottom: 10px; }
+.board-tabs button {
+  flex: 1; padding: 8px; border-radius: 10px; font: inherit;
+  border: 1px solid rgba(120, 120, 160, .35); background: transparent;
+  color: inherit; cursor: pointer;
+}
+.board-tabs button.on { background: #4a7cff; border-color: #4a7cff; color: #fff; }
+.chip.econ { white-space: nowrap; }
+.chip.econ small { font-size: 11px; opacity: .8; margin-inline-start: 2px; }
+
+/* ------------------------------------------------------------ חנות */
+button.chip.econ { cursor: pointer; font: inherit; color: inherit; }
+.store-balances { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; }
+.store-balances span { padding: 4px 10px; border-radius: 999px; border: 1px solid rgba(120,120,160,.4); font-weight: 700; }
+.store-sec { margin: 14px 0 6px; font-size: 1.05em; }
+.store-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.store-item {
+  display: grid; gap: 6px; justify-items: center; padding: 10px 6px; border-radius: 14px; cursor: pointer;
+  border: 2px solid rgba(120,120,160,.35); background: linear-gradient(180deg, rgba(120,90,220,.18), rgba(60,40,120,.18));
+  font: inherit; color: inherit;
+}
+.store-item .amt { font-size: 1.25em; font-weight: 800; }
+.store-item .ico { font-size: 1.8em; line-height: 1; }
+.store-item .price { font-weight: 700; padding: 2px 8px; border-radius: 8px; background: rgba(0,0,0,.25); }
+.store-item:disabled { opacity: .5; cursor: not-allowed; }
+.store-note { opacity: .7; font-size: .85em; margin-top: 6px; }
+.streak { display: flex; gap: 4px; margin-bottom: 6px; }
+.streak i { flex: 1; height: 10px; border-radius: 6px; background: rgba(120,120,160,.3); }
+.streak i.on { background: #ffc531; }
+.streak i.gift { background: rgba(120,200,255,.35); }
+.streak i.gift.on { background: #5ad1ff; }
+.streak-label { font-size: .85em; opacity: .85; margin-bottom: 4px; }
+/* כרטיסי חדרים */
+.room-card .rc-head { display: flex; justify-content: space-between; align-items: center; }
+.room-card .rc-prize, .room-card .rc-entry { display: flex; gap: 10px; font-size: .95em; opacity: 1; }
+.room-card .rc-label { opacity: .7; font-size: .8em; }
+.room-card.locked { position: relative; filter: saturate(.5); }
+.topbar { flex-wrap: wrap; row-gap: 6px; justify-content: center; }
+.topbar .level-chip { order: 9; }
