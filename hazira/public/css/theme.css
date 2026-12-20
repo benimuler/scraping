@@ -78,3 +78,16 @@ body { background: transparent; }
 @media (max-width: 380px) {
   .room-card .pr { flex-direction: column; }
 }
+
+/* פעולות: כפתור ראשי צהוב אחד בלבד, משני סגול מובחן, עם מרווח ברור */
+.action-stack { display:grid; gap:14px; width:100%; }
+.btn.secondary { background:linear-gradient(180deg, rgba(124,84,230,.32), rgba(74,40,160,.42)); color:#fff; border:1px solid rgba(205,180,255,.55); box-shadow:0 3px 0 #2a1465, inset 0 1px 0 rgba(255,255,255,.18); }
+.btn.secondary:hover { background:linear-gradient(180deg, rgba(140,100,245,.42), rgba(86,48,180,.5)); }
+a.btn { text-decoration:none; }
+.join-card > .btn { margin-top:14px; }
+.join-card > .btn:first-of-type { margin-top:18px; }
+#referral-box .btn { margin-top:12px; }
+#referral-box input { margin-top:4px; }
+.welcome-title { font-size:1.65rem; margin:6px 0 0; }
+#s-welcome .decide-buttons { max-width:360px; }
+#s-auth .card { display:grid; gap:4px; }

@@ -35,12 +35,13 @@
   </header>
 
   <!-- רק רשומים יכולים לשחק -->
-  <section class="screen center" id="s-welcome" hidden>
+  <section class="screen center" id="s-welcome">
     <div class="logo">דו קרב <span>תמונות</span></div>
-    <p class="muted welcome-note">רק משתמשים רשומים יכולים לשחק. ההתקדמות נשמרת בין מכשירים ונכנסת לטבלת השיאים.</p>
-    <div class="decide-buttons">
-      <button class="btn primary lg block" id="go-register">הרשמה</button>
-      <button class="btn lg block" id="go-login">כבר יש לי חשבון</button>
+    <h1 class="welcome-title">הרשמה למשחק</h1>
+    <p class="muted welcome-note" id="welcome-note">רק משתמשים רשומים יכולים לשחק ולהזמין חברים. ההתקדמות נשמרת בין מכשירים ונכנסת לטבלת השיאים.</p>
+    <div class="decide-buttons action-stack">
+      <button class="btn primary lg block" id="go-register">יצירת חשבון חדש</button>
+      <button class="btn secondary lg block" id="go-login">כבר יש לי חשבון</button>
     </div>
     <p class="muted hint" id="welcome-guest-note" hidden>
       חשבונות אינם זמינים כרגע — אי אפשר לשחק עד שיחזרו.
@@ -80,7 +81,7 @@
   <!-- הצטרפות -->
   <section class="screen" id="s-join" hidden>
     <div class="logo">דו קרב <span>תמונות</span></div>
-    <form id="join-form" class="card">
+    <form id="join-form" class="card join-card">
       <div class="field" id="code-field">
         <label for="f-code">קוד המשחק</label>
         <input id="f-code" name="code" inputmode="latin" autocapitalize="characters"
@@ -102,14 +103,14 @@
       </div>
       <p class="muted hint" id="friend-note" hidden>משחק חבר עולה כמו החדר שנבחר (מטבעות + 2 ברקים) ומשחקים על גביעים. פתחו הזמנה ושלחו קוד, או הצטרפו עם קוד שקיבלתם.</p>
       <button class="btn primary block lg" type="button" id="friend-create" hidden>פתיחת הזמנה לחבר</button>
-      <button class="btn primary block lg" type="submit" id="join-submit">כניסה לזירה</button>
-      <a class="btn ghost block" id="friend-link" href="/player.html?friend=1" hidden>משחק חבר עם קוד הזמנה</a>
+      <button class="btn secondary block lg" type="submit" id="join-submit">הצטרפות עם קוד</button>
+      <a class="btn secondary block" id="friend-link" href="/player.html?friend=1" hidden>משחק חבר עם קוד הזמנה</a>
       <div class="field" id="referral-box" hidden>
         <label>הזמינו חבר, קבלו 500 מטבעות</label>
         <p class="muted hint">כשחבר חדש נרשם מהקישור שלכם ומסיים משחק ראשון על גביעים, שניכם מקבלים 500 מטבעות. 3 חברים: עוד 1,000. 10 חברים: עוד 5,000.</p>
         <p class="muted hint" id="referral-progress"></p>
         <input id="referral-link" readonly dir="ltr">
-        <button class="btn ghost block" type="button" id="referral-share">שיתוף הזמנה לחבר</button>
+        <button class="btn secondary block" type="button" id="referral-share">שיתוף הזמנה לחבר</button>
         <button class="btn ghost block" type="button" id="referral-copy">העתקת קישור</button>
       </div>
       <div class="error" id="join-error" hidden></div>
@@ -234,7 +235,7 @@
     <p class="muted" id="decide-note"></p>
     <div class="decide-buttons">
       <button class="btn primary lg block" data-choice="attack">לתקוף שוב</button>
-      <button class="btn lg block" data-choice="yield">להחזיר לזירה</button>
+      <button class="btn secondary lg block" data-choice="yield">להחזיר לזירה</button>
     </div>
     <div class="muted" id="decide-timer"></div>
   </section>

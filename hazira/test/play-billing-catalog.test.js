@@ -15,8 +15,8 @@ test('all four crystal SKUs use the matching Play product and require a complete
     private_key: privateKey.export({ type: 'pkcs8', format: 'pem' }),
   });
   const expected = [
-    { id: 'gems_100', gems: 100 }, { id: 'gems_550', gems: 550 },
-    { id: 'gems_1200', gems: 1200 }, { id: 'gems_2800', gems: 2800 },
+    { id: 'gems_100', gems: 100, priceIls: 3.5 }, { id: 'gems_550', gems: 550, priceIls: 14.9 },
+    { id: 'gems_1200', gems: 1200, priceIls: 29.9 }, { id: 'gems_2800', gems: 2800, priceIls: 59.9 },
   ];
   let outcome, expectedPath, calls = [];
   try {
@@ -68,4 +68,10 @@ test('only the four crystal packs are sellable; legacy and adfree are rejected',
     ['gems_100', 'gems_550', 'gems_1200', 'gems_2800'].map((id) => billing.PACKS[id].proposedIls),
     [3.5, 14.9, 29.9, 59.9],
   );
+});
+
+test('crystal packs are visible with prices even when billing is disabled', () => {
+  billing._test.force(false);
+  try { assert.deepEqual(billing.publicConfig().packs.map(p=>p.priceIls),[3.5,14.9,29.9,59.9]); assert.equal(billing.publicConfig().enabled,false); }
+  finally { billing._test.reset(); }
 });

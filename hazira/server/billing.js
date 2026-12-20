@@ -109,7 +109,7 @@ function sellablePack(productId) {
 }
 
 function publicConfig() {
-  return { enabled: enabled(), packs: enabled() ? Object.entries(PACKS).filter(([, p]) => !p.legacy).map(([id, p]) => ({ id, gems: p.gems || 0 })) : [] };
+  return { enabled: enabled(), packs: Object.entries(PACKS).filter(([, p]) => !p.legacy).map(([id, p]) => ({ id, gems: p.gems || 0, priceIls: p.proposedIls })) };
 }
 
 module.exports = {

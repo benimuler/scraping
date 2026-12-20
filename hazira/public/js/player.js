@@ -118,6 +118,7 @@ const friendMode = params.get('friend') === '1' || !!urlCode;
 const refParam = (params.get('ref') || '').trim().toUpperCase();
 if (/^[A-Z0-9]{6,10}$/.test(refParam)) { try { localStorage.setItem('hazira:ref', refParam); } catch {} }
 const referralCode = () => { try { return localStorage.getItem('hazira:ref') || undefined; } catch { return undefined; } };
+if (urlCode || refParam) $('welcome-note').textContent = 'קיבלתם הזמנה למשחק. כדי להצטרף ולקבל את פרס ההזמנה צריך להירשם או להתחבר קודם — אין משחק כאורח.';
 const quickMode = !friendMode;
 const stored = readStored();
 $('f-code').value = (params.get('code') || stored.code || '').toUpperCase();
@@ -261,7 +262,7 @@ async function renderBuyCoins() {
   } catch { box.hidden = true; }
 }
 
-$('buy-coins')?.addEventListener('click', async (e) => {
+document.addEventListener('click', async (e) => {
   const btn = e.target.closest('[data-pack]');
   const ctx = purchaseContext();
   if (!btn || !digitalGoods || !ctx || checkoutOpen || purchases.pending(ctx.id, btn.dataset.pack)) return;
@@ -427,6 +428,7 @@ $('join-form').addEventListener('submit', (e) => {
   const code = $('f-code').value.trim().toUpperCase();
   const name = $('f-name').value.trim();
   if (!name) return;
+  if (!account) return showWelcomeError();
   if (quickMode) return startQuickMatch(name, null);
   if (!account) return showWelcomeError();
   if (!code) return;
@@ -503,6 +505,7 @@ let quickTimer = null;
 let quickJoin = null;
 
 async function startQuickMatch(name, categoryId) {
+  if (!account) return showWelcomeError();
   quickJoin = { name, categoryId };
   $('join-error').hidden = true;
   try {
@@ -695,12 +698,14 @@ async function loadReferral() {
   } catch { /* הזמנה היא תוספת, לא חוסמת משחק */ }
 }
 $('referral-share')?.addEventListener('click', async () => {
+  if (!account) return showWelcomeError();
   if (!referralState) return;
   const text = `בואו לשחק איתי דו קרב תמונות! נרשמים מהקישור, מסיימים משחק ראשון על גביעים, ושנינו מקבלים 500 מטבעות: ${referralState.link}`;
   if (navigator.share) { try { await navigator.share({ title: 'דו קרב תמונות', text }); return; } catch {} }
   window.open(`https://wa.me/?text=${encodeURIComponent(text)}`, '_blank');
 });
 $('referral-copy')?.addEventListener('click', async () => {
+  if (!account) return showWelcomeError();
   if (!referralState) return;
   try { await navigator.clipboard.writeText(referralState.link); $('referral-copy').textContent = 'הקישור הועתק'; }
   catch { $('referral-link').select(); }
@@ -767,6 +772,7 @@ function routeDuel() {
 }
 
 function show(name) {
+  if (!account && name !== 'welcome' && name !== 'auth') name = 'welcome';
   for (const [key, el] of Object.entries(screens)) el.hidden = key !== name;
   // יוצאים ממסך הדו־קרב (סיבוב הסתיים, המתנה): המיקרופון נעצר אבל הבחירה
   // נשמרת, והוא נדלק שוב לבד כשמגיע התור שלי: בלי לבקש הפעלה בכל פעם
@@ -818,6 +824,16 @@ $('history-back').addEventListener('click', () => closeOverlay());
 // ------------------------------------------------------------------ חנות
 const itemIcon = (k) => ({ energy: ICON.bolt, coins: ICON.coin, tickets: ICON.ticket })[k];
 const curIcon = (c) => ({ gems: ICON.gem, coins: ICON.coin })[c];
+async function refreshCrystalPrices(packs) {
+  try {
+    digitalGoods = digitalGoods || await window.getDigitalGoodsService('https://play.google.com/billing');
+    const details = await digitalGoods.getDetails(packs.map((p) => p.id));
+    for (const d of details) {
+      const el = document.querySelector(`[data-pack-price="${d.itemId}"]`);
+      if (el) el.textContent = new Intl.NumberFormat('he-IL', { style:'currency', currency:d.price.currency }).format(d.price.value);
+    }
+  } catch { /* המחירים המוצגים נשארים, הרכישה תאומת ב-Play */ }
+}
 function renderStore() {
   const cfg = economyConfig;
   if (!cfg?.store) { $('store-body').innerHTML = '<p class="muted">החנות לא זמינה כרגע.</p>'; return; }
@@ -834,9 +850,18 @@ function renderStore() {
         <span class="price">${price}${curIcon(cur)}</span></button>`;
     }).join('')}</div>`;
   };
-  const billing = economyConfig.billing;
-  const gemsNote = billing?.enabled ? '' : '<p class="store-note">קניית קריסטלים בכסף תיפתח בקרוב.</p>';
-  $('store-body').innerHTML = `<div id="buy-gems"></div>${gemsNote}${sec('אנרגיה', 'energy')}${sec('מטבעות', 'coins')}${sec('כרטיסי אירוע', 'tickets')}`;
+  const packs = economyConfig.billing?.packs?.length ? economyConfig.billing.packs : [
+    { id:'gems_100', gems:100, priceIls:3.5 }, { id:'gems_550', gems:550, priceIls:14.9 },
+    { id:'gems_1200', gems:1200, priceIls:29.9 }, { id:'gems_2800', gems:2800, priceIls:59.9 }];
+  const canBuy = !!economyConfig.billing?.enabled && 'getDigitalGoodsService' in window;
+  const crystals = `<h3 class="store-sec">קריסטלים בתשלום</h3><div class="store-grid crystal-grid">${packs.map((pk) => `
+    <button type="button" class="store-item crystal-pack" data-pack="${esc(pk.id)}" ${canBuy ? '' : 'disabled'}>
+      <span class="amt">${pk.gems}</span><span class="ico">${ICON.gem}</span>
+      <span>קריסטלים</span><span class="price" data-pack-price="${esc(pk.id)}">₪${Number(pk.priceIls).toFixed(2)}</span>
+    </button>`).join('')}</div>
+    <p class="store-note">${canBuy ? 'הרכישה מתבצעת דרך Google Play.' : 'הרכישה זמינה באפליקציית Android דרך Google Play. בדפדפן אפשר לראות את החבילות והמחירים, אבל אי אפשר להשלים קנייה.'}</p>`;
+  $('store-body').innerHTML = `${crystals}${sec('אנרגיה', 'energy')}${sec('מטבעות', 'coins')}${sec('כרטיסי אירוע', 'tickets')}`;
+  if (canBuy) refreshCrystalPrices(packs);
 }
 
 function openStore() {
@@ -1020,16 +1045,17 @@ function renderTrophies() {
     ? `<div>מחובר כ־<b>${esc(account.displayName)}</b></div>
        <button class="btn ghost block" id="btn-logout">יציאה מהחשבון</button>
        <button class="btn block danger" id="btn-delete-account">מחיקת החשבון לצמיתות</button>`
-    : `<div class="muted">משחקים כאורח — ההתקדמות נשמרת רק בטלפון הזה.</div>${
+    : `<div class="muted">לא מחוברים — צריך להירשם או להתחבר כדי לשחק.</div>${
         accountsAvailable ? '<button class="btn primary block" id="btn-signup">הרשמה לשמירה בענן</button>' : ''}`;
 
   $('btn-logout')?.addEventListener('click', async () => {
     await auth.logout();
     account = null;
-    auth.setGuest(true);
+    referralState = null;
+    $('referral-box').hidden = true;
     profile = loadProfile(window.localStorage);
     closeOverlay();
-    show('join');
+    show('welcome');
   });
   $('btn-delete-account')?.addEventListener('click', async () => {
     const sure = window.confirm('למחוק את החשבון לצמיתות? ההיסטוריה, הפרופיל וההתקדמות בענן יימחקו ואי אפשר לשחזר.');
@@ -1039,10 +1065,11 @@ function renderTrophies() {
     await auth.deleteAccount();
     try { await auth.logout(); } catch { /* החשבון כבר נמחק בשרת */ }
     account = null;
-    auth.setGuest(true);
+    referralState = null;
+    $('referral-box').hidden = true;
     profile = loadProfile(window.localStorage);
     closeOverlay();
-    show('join');
+    show('welcome');
   });
   $('btn-signup')?.addEventListener('click', () => {
     closeOverlay();
