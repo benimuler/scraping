@@ -239,17 +239,25 @@ app.post('/api/me/purchase', withUser(async (req, res, user) => {
   if (!pack || token.length < 10 || token.length > 4096) return res.status(400).json({ error: 'בקשת רכישה לא תקינה' });
   const owner = await accounts.purchaseOwner(token);
   if (owner && owner !== user.id) return res.status(409).json({ error: 'הרכישה הזו שייכת לחשבון אחר' });
-  const check = await billing.verify(productId, token);
+  const check = await billing.verify(productId, token, { reportState: true });
   if (!check.ok) return res.status(check.reason === 'play-error' ? 502 : 400).json({ error: 'לא הצלחנו לאמת את הרכישה', reason: check.reason });
+  // A consumed Play purchase is only a successful retry if it is in our ledger.
+  if (check.consumed && (owner || await accounts.purchaseOwner(token)) !== user.id) {
+    return res.status(409).json({ error: 'הרכישה כבר נוצלה', reason: 'already-consumed' });
+  }
   await accounts.grantWelcomeOnce(user.id, economy.WELCOME_COINS);
   const credited = await accounts.creditPurchase(user.id, { token, productId, orderId: check.orderId, coins: pack.coins || 0, energy: pack.energy || 0, gems: pack.gems || 0 });
-  // אם הצריכה נכשלה, הלקוח יקרא שוב והזיכוי לא יוכפל.
-  if (!check.consumed) {
-    try { await billing.consume(productId, token); } catch (err) { console.error('צריכת רכישה נכשלה:', err.message); }
+  if (!credited && (await accounts.purchaseOwner(token)) !== user.id) {
+    return res.status(409).json({ error: 'לא ניתן לשייך את הרכישה לחשבון הזה' });
+  }
+  let consumed = check.consumed;
+  if (!consumed) {
+    try { await billing.consume(productId, token); consumed = true; }
+    catch { console.error('צריכת רכישה נכשלה; הלקוח ינסה שוב'); }
   }
   const profile = await accounts.getProfile(user.id);
   const en = economy.energyState(profile);
-  res.json({ credited: !!credited, gems: profile?.gems | 0, gemsAdded: credited ? (pack.gems || 0) : 0, coins: profile?.coins | 0, amount: credited ? (pack.coins || 0) : 0, energyAdded: credited ? (pack.energy || 0) : 0, energy: en.energy, energyNextInMs: en.nextInMs });
+  res.json({ credited: !!credited, consumed, gems: profile?.gems | 0, gemsAdded: credited ? (pack.gems || 0) : 0, coins: profile?.coins | 0, amount: credited ? (pack.coins || 0) : 0, energyAdded: credited ? (pack.energy || 0) : 0, energy: en.energy, energyNextInMs: en.nextInMs });
 }));
 
 app.delete('/api/me', withUser(async (_req, res, user) => {

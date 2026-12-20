@@ -408,3 +408,54 @@ T('דמי כניסה יתומים מוחזרים פעם אחת, בלי לדרו�
   assert.equal((await db.query('SELECT state FROM ranked_entries WHERE id=$1', [receipt.id])).rows[0].state, 'refunded');
   ca.sock.close(); cb.sock.close();
 });
+
+T('Play recovery: pending/declined do not credit, consumption retry does not duplicate crystals', async () => {
+  const { privateKey } = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
+  process.env.PLAY_PACKAGE_NAME = 'com.test.app';
+  process.env.PLAY_SERVICE_ACCOUNT_JSON = JSON.stringify({
+    client_email: 'fixture@example.test', private_key: privateKey.export({ type: 'pkcs8', format: 'pem' }),
+  });
+  const first = 'stub-pending-then-paid';
+  const repeat = 'stub-second-purchase';
+  const decline = 'stub-declined-purchase';
+  const states = new Map([[first, 2], [repeat, 0], [decline, 1]]);
+  const consumed = new Set();
+  let failConsume = true;
+  billing._test.setFetch(async (url) => {
+    if (url === 'https://oauth2.googleapis.com/token') return { ok: true, json: async () => ({ access_token: 'test', expires_in: 3600 }) };
+    const token = url.split('/').at(-1).split(':')[0];
+    assert.ok(states.has(token));
+    if (url.endsWith(':consume')) {
+      if (failConsume) return { ok: false, status: 503 };
+      consumed.add(token);
+      return { ok: true };
+    }
+    return { ok: true, json: async () => ({ purchaseState: states.get(token), consumptionState: consumed.has(token) ? 1 : 0 }) };
+  });
+  try {
+    const a = await newUser('Recovery');
+    const send = (purchaseToken) => post('/api/me/purchase', { productId: 'gems_100', purchaseToken }, a.token);
+    const initial = (await profileOf(a)).gems;
+    assert.equal((await send(first)).body.reason, 'pending');
+    assert.equal((await send(decline)).body.reason, 'canceled');
+    assert.equal((await profileOf(a)).gems, initial);
+    states.set(first, 0);
+    const afterPayment = await send(first);
+    assert.equal(afterPayment.body.gemsAdded, 100);
+    assert.equal(afterPayment.body.consumed, false);
+    failConsume = false;
+    const recovery = await send(first);
+    assert.equal(recovery.body.gemsAdded, 0);
+    assert.equal(recovery.body.consumed, true);
+    assert.equal((await send(first)).body.consumed, true);
+    assert.equal((await profileOf(a)).gems, initial + 100);
+    const repurchase = await send(repeat);
+    assert.equal(repurchase.body.gemsAdded, 100);
+    assert.equal(repurchase.body.consumed, true);
+    assert.equal((await profileOf(a)).gems, initial + 200);
+  } finally {
+    billing._test.reset();
+    delete process.env.PLAY_PACKAGE_NAME;
+    delete process.env.PLAY_SERVICE_ACCOUNT_JSON;
+  }
+});

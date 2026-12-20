@@ -7,6 +7,7 @@ import {
 } from './profile.mjs';
 import * as auth from './auth.mjs';
 import { createSounds } from './sounds.mjs';
+import { createPurchaseRecovery } from './purchase-recovery.mjs';
 
 const $ = (id) => document.getElementById(id);
 const sounds = createSounds();
@@ -171,19 +172,54 @@ async function loadRankedRooms() {
 // מופיע רק באפליקציית ה-TWA שהותקנה מהחנות, וכשהשרת מוגדר לרכישות.
 // המחיר המוצג הוא תמיד זה ש-Google מחזירה, לא מספר שלנו.
 let digitalGoods = null;
+let checkoutOpen = false;
+const purchaseContext = () => {
+  const token = auth.getToken();
+  return account && token ? { id: account.id, token } : null;
+};
+const isCurrentPurchaseAccount = (ctx) => account?.id === ctx.id && auth.getToken() === ctx.token;
+const purchases = createPurchaseRecovery({
+  storage: () => window.localStorage,
+  isCurrent: isCurrentPurchaseAccount,
+  async post(ctx, receipt) {
+    const res = await fetch('/api/me/purchase', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${ctx.token}` },
+      body: JSON.stringify(receipt),
+      signal: AbortSignal.timeout(10000),
+    });
+    return { ok: res.ok, status: res.status, body: await res.json() };
+  },
+  onResult(out) {
+    profile = { ...profile, coins: out.coins, gems: out.gems, energy: out.energy, energyNextInMs: out.energyNextInMs };
+    if (out.gemsAdded) toast(`נוספו ${out.gemsAdded} קריסטלים`);
+    updateChips();
+  },
+});
+let recovery = null;
+function recoverPurchases() {
+  const ctx = purchaseContext();
+  if (!ctx || !('getDigitalGoodsService' in window) || checkoutOpen || recovery || !purchases.pending(ctx.id)) return;
+  recovery = purchases.retry(ctx).finally(() => { recovery = null; renderRankedRooms(); });
+}
+window.addEventListener('online', recoverPurchases);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) recoverPurchases(); });
+setInterval(() => { if (!document.hidden) recoverPurchases(); }, 30000);
 async function renderBuyCoins() {
   const box = $('buy-coins');
   if (!box) return;
   const cfg = economyConfig?.billing;
-  if (!cfg?.enabled || !cfg.packs.length || !('getDigitalGoodsService' in window)) { box.hidden = true; return; }
+  const ctx = purchaseContext();
+  if (!ctx || !cfg?.enabled || !cfg.packs.length || !('getDigitalGoodsService' in window)) { box.hidden = true; return; }
   try {
     digitalGoods = digitalGoods || await window.getDigitalGoodsService('https://play.google.com/billing');
     const details = await digitalGoods.getDetails(cfg.packs.map((p) => p.id));
+    if (!isCurrentPurchaseAccount(ctx)) { box.hidden = true; return; }
     box.innerHTML = details.map((d) => {
       const price = new Intl.NumberFormat('he-IL', { style: 'currency', currency: d.price.currency }).format(d.price.value);
       const pk = cfg.packs.find((p) => p.id === d.itemId) || {};
       const what = `${pk.gems} קריסטלים`;
-      return `<button type="button" class="btn ghost block" data-pack="${esc(d.itemId)}">${what} · ${esc(price)}</button>`;
+      return `<button type="button" class="btn ghost block" data-pack="${esc(d.itemId)}" ${checkoutOpen || purchases.pending(ctx.id, d.itemId) ? 'disabled' : ''}>${what} · ${esc(price)}</button>`;
     }).join('');
     box.hidden = !details.length;
   } catch { box.hidden = true; }
@@ -191,34 +227,32 @@ async function renderBuyCoins() {
 
 $('buy-coins')?.addEventListener('click', async (e) => {
   const btn = e.target.closest('[data-pack]');
-  if (!btn || !digitalGoods) return;
+  const ctx = purchaseContext();
+  if (!btn || !digitalGoods || !ctx || checkoutOpen || purchases.pending(ctx.id, btn.dataset.pack)) return;
+  checkoutOpen = true;
   btn.disabled = true;
+  let response;
   try {
     const request = new PaymentRequest(
       [{ supportedMethods: 'https://play.google.com/billing', data: { sku: btn.dataset.pack } }],
       { total: { label: 'Total', amount: { currency: 'USD', value: '0' } } },
     );
-    const response = await request.show();
-    const { purchaseToken } = response.details;
-    const res = await fetch('/api/me/purchase', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', authorization: `Bearer ${auth.getToken()}` },
-      body: JSON.stringify({ productId: btn.dataset.pack, purchaseToken }),
-    });
-    const out = await res.json();
-    if (res.ok) {
-      await response.complete('success');
-      profile = { ...profile, coins: out.coins, gems: out.gems, energy: out.energy, energyNextInMs: out.energyNextInMs };
-      toast(out.gemsAdded ? `נוספו ${out.gemsAdded} קריסטלים` : 'הרכישה הושלמה');
-    } else {
-      await response.complete('fail');
-      toast(out.error || 'הרכישה לא הושלמה');
-    }
-  } catch { /* המשתמש ביטל את הרכישה */ }
-  btn.disabled = false;
-  renderRankedRooms();
-  const chip = $('chip-coins'); if (chip) chip.textContent = String(profile.coins | 0);
-  const gchip = $('chip-gems'); if (gchip) gchip.textContent = String(profile.gems | 0);
+    response = await request.show();
+    const purchaseToken = response.details?.purchaseToken;
+    if (typeof purchaseToken !== 'string' || !purchaseToken) throw new Error('Missing receipt');
+    const receipt = { productId: btn.dataset.pack, purchaseToken };
+    purchases.remember(ctx.id, receipt);
+    const status = await purchases.submit(ctx, receipt);
+    await response.complete(status === 'complete' ? 'success' : status === 'rejected' ? 'fail' : 'unknown').catch(() => {});
+    if (status === 'retry' && isCurrentPurchaseAccount(ctx)) toast('הרכישה עדיין בבדיקה. ננסה שוב אוטומטית בחשבון הזה.');
+    if (status === 'rejected' && isCurrentPurchaseAccount(ctx)) toast('לא ניתן להשלים את הרכישה');
+  } catch (err) {
+    if (response) await response.complete('unknown').catch(() => {});
+    if (isCurrentPurchaseAccount(ctx) && (response || err?.name !== 'AbortError')) toast('לא ניתן לאמת את הרכישה כרגע');
+  } finally {
+    checkoutOpen = false;
+    renderRankedRooms();
+  }
 });
 
 function renderDailyClaim() {
@@ -471,6 +505,7 @@ async function bootstrap() {
     profile = session.profile || emptyProfile(session.user.displayName);
     $('f-name').value = account.displayName;
     loadRankedRooms();
+    recoverPurchases();
   }
 
   // חיבור חוזר אוטומטי לחדר השמור — רק כשאין בכתובת כוונה אחרת.
@@ -517,6 +552,7 @@ function afterLogin(out) {
   account = out.user;
   profile = out.profile || emptyProfile(out.user.displayName);
   loadRankedRooms();
+  recoverPurchases();
   $('f-name').value = account.displayName;
   show('join');
 }

@@ -77,12 +77,16 @@ async function play(path, method = 'GET') {
 }
 
 /** מאמת רכישה מול Google. מחזיר {ok, orderId, consumed} או {ok:false, reason}. */
-async function verify(productId, purchaseToken) {
+async function verify(productId, purchaseToken, { reportState = false } = {}) {
   if (!PACKS[productId]) return { ok: false, reason: 'unknown-product' };
   let p;
   try { p = await play(`/purchases/products/${encodeURIComponent(productId)}/tokens/${encodeURIComponent(purchaseToken)}`); }
   catch (err) { return { ok: false, reason: err.status === 404 || err.status === 400 ? 'invalid-token' : 'play-error' }; }
-  if (p.purchaseState !== 0) return { ok: false, reason: 'not-purchased' }; // 1 בוטלה, 2 ממתינה
+  if (p.purchaseState !== 0) {
+    const reason = reportState && p.purchaseState === 1 ? 'canceled'
+      : reportState && p.purchaseState === 2 ? 'pending' : 'not-purchased';
+    return { ok: false, reason };
+  }
   return { ok: true, orderId: p.orderId || null, consumed: p.consumptionState === 1 };
 }
 
