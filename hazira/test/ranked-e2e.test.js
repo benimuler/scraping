@@ -180,7 +180,7 @@ function fakePlay({ state = 0, consumption = 0 } = {}) {
 
 T('רכישה: כבוי כברירת מחדל, בלי הגדרות Play אין זיכוי', async () => {
   const a = await newUser('קנה0');
-  const r = await post('/api/me/purchase', { productId: 'coins_500', purchaseToken: 'x'.repeat(30) }, a.token);
+  const r = await post('/api/me/purchase', { productId: 'gems_100', purchaseToken: 'x'.repeat(30) }, a.token);
   assert.equal(r.status, 503);
   assert.equal((await get('/api/economy')).billing.enabled, false);
   assert.equal((await profileOf(a)).coins, 500);
@@ -195,33 +195,33 @@ T('רכישה מאומתת מזכה פעם אחת, גם במקביל, וצורכ
     const a = await newUser('קנה1'); const b = await newUser('קנה2');
     const token = `tok-${Date.now()}-aaaaaaaaaa`;
     assert.equal((await get('/api/economy')).billing.enabled, true);
-    const rs = await Promise.all([1, 2, 3].map(() => post('/api/me/purchase', { productId: 'coins_1500', purchaseToken: token }, a.token)));
+    const rs = await Promise.all([1, 2, 3].map(() => post('/api/me/purchase', { productId: 'gems_550', purchaseToken: token }, a.token)));
     assert.deepEqual(rs.map((r) => r.status), [200, 200, 200]);
     assert.equal(rs.filter((r) => r.body.credited).length, 1);
-    assert.equal((await profileOf(a)).coins, 500 + 1500);
+    assert.equal((await profileOf(a)).gems, 100 + 550);
     assert.ok(calls.some((c) => c.startsWith('POST') && c.includes(':consume')));
     // אותו טוקן בחשבון אחר נדחה
-    assert.equal((await post('/api/me/purchase', { productId: 'coins_1500', purchaseToken: token }, b.token)).status, 409);
-    assert.equal((await profileOf(b)).coins, 500);
+    assert.equal((await post('/api/me/purchase', { productId: 'gems_550', purchaseToken: token }, b.token)).status, 409);
+    assert.equal((await profileOf(b)).gems, 100);
     // מוצר לא מוכר וטוקן קצר נדחים
     assert.equal((await post('/api/me/purchase', { productId: 'coins_999999', purchaseToken: token }, a.token)).status, 400);
-    assert.equal((await post('/api/me/purchase', { productId: 'coins_500', purchaseToken: 'short' }, a.token)).status, 400);
+    assert.equal((await post('/api/me/purchase', { productId: 'gems_100', purchaseToken: 'short' }, a.token)).status, 400);
     // Google אומרת שהטוקן לא קיים: אין זיכוי
-    assert.equal((await post('/api/me/purchase', { productId: 'coins_500', purchaseToken: 'badtoken-aaaaaaaaaaaa' }, a.token)).status, 400);
-    assert.equal((await profileOf(a)).coins, 2000);
+    assert.equal((await post('/api/me/purchase', { productId: 'gems_100', purchaseToken: 'badtoken-aaaaaaaaaaaa' }, a.token)).status, 400);
+    assert.equal((await profileOf(a)).gems, 650);
     // רכישה ממתינה (state 2) לא מזכה
     fakePlay({ state: 2 });
-    assert.equal((await post('/api/me/purchase', { productId: 'coins_500', purchaseToken: 'pending-aaaaaaaaaaaa' }, a.token)).status, 400);
-    assert.equal((await profileOf(a)).coins, 2000);
+    assert.equal((await post('/api/me/purchase', { productId: 'gems_100', purchaseToken: 'pending-aaaaaaaaaaaa' }, a.token)).status, 400);
+    assert.equal((await profileOf(a)).gems, 650);
     // בלי התחברות
-    assert.equal((await post('/api/me/purchase', { productId: 'coins_500', purchaseToken: token })).status, 401);
+    assert.equal((await post('/api/me/purchase', { productId: 'gems_550', purchaseToken: token })).status, 401);
   } finally {
     billing._test.reset();
     delete process.env.PLAY_PACKAGE_NAME; delete process.env.PLAY_SERVICE_ACCOUNT_JSON;
   }
 });
 
-T('ברקים: מדורג עולה ברק, אפס חוסם, אחד חוזר אחרי חצי שעה; ידידות חופשי', async () => {
+T('ברקים: מדורג עולה שני ברקים, אפס חוסם, אחד חוזר אחרי חצי שעה; ידידות חופשי', async () => {
   const a = await newUser('ברק1'); const b = await newUser('ברק2');
   let me = await get('/api/me', a.token);
   assert.equal(me.profile.energy, 6);
@@ -246,26 +246,19 @@ T('ברקים: מדורג עולה ברק, אפס חוסם, אחד חוזר אח
   assert.ok(me.profile.energyNextInMs > 28 * 60 * 1000 && me.profile.energyNextInMs <= 30 * 60 * 1000);
 });
 
-T('ברקים: חבילת ברקים מזכה פעם אחת, שומרת את מה שחזר, ומעל התקרה מותר', async () => {
+T('חבילות legacy לא ניתנות לרכישה, גם עם Play מוגדר', async () => {
   const { privateKey } = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
   process.env.PLAY_PACKAGE_NAME = 'com.test.app';
   process.env.PLAY_SERVICE_ACCOUNT_JSON = JSON.stringify({ client_email: 'sa@test.iam', private_key: privateKey.export({ type: 'pkcs8', format: 'pem' }) });
   fakePlay();
   try {
     const a = await newUser('ברק3');
-    await accounts.saveProfile(a.id, { ...(await profileOf(a)), energy: 1, energyAt: Date.now() - 65 * 60 * 1000 }); // 1 + 2 שחזרו = 3
-    const token = `bolt-${Date.now()}-aaaaaaaaaa`;
-    const rs = await Promise.all([1, 2].map(() => post('/api/me/purchase', { productId: 'bolts_6', purchaseToken: token }, a.token)));
-    assert.equal(rs.filter((r) => r.body.credited).length, 1);
+    for (const productId of ['coins_500', 'bolts_6', 'adfree']) {
+      const r = await post('/api/me/purchase', { productId, purchaseToken: `legacy-${Date.now()}-aaaaaaaaaa` }, a.token);
+      assert.equal(r.status, 400, productId);
+    }
     const p = await profileOf(a);
-    assert.equal(p.energy, 9);
-    assert.equal(p.coins, 500); // חבילת ברקים לא נוגעת במטבעות
-    const me = await get('/api/me', a.token);
-    assert.equal(me.profile.energy, 9); assert.equal(me.profile.energyNextInMs, 0);
-    // חבילת מטבעות לא משנה ברקים
-    await post('/api/me/purchase', { productId: 'coins_500', purchaseToken: `c-${Date.now()}-aaaaaaaaaaa` }, a.token);
-    assert.equal((await profileOf(a)).energy, 9);
-    assert.equal((await profileOf(a)).coins, 1000);
+    assert.equal(p.coins, 500); assert.equal(p.gems, 100); assert.equal(p.energy, 6);
   } finally {
     billing._test.reset();
     delete process.env.PLAY_PACKAGE_NAME; delete process.env.PLAY_SERVICE_ACCOUNT_JSON;
@@ -404,7 +397,7 @@ T('דמי כניסה יתומים מוחזרים פעם אחת, בלי לדרו�
   const { recoverStaleEntries } = require('../server/index');
   await Promise.all([recoverStaleEntries(), recoverStaleEntries()]);
   assert.equal((await profileOf(a)).coins, 507);
-  assert.equal((await profileOf(b)).coins, 500);
+  assert.equal((await profileOf(b)).gems, 100);
   assert.equal((await db.query('SELECT state FROM ranked_entries WHERE id=$1', [receipt.id])).rows[0].state, 'refunded');
   ca.sock.close(); cb.sock.close();
 });

@@ -15,8 +15,10 @@
 
 const crypto = require('crypto');
 
-// הצעת חבילות. המחירים נקבעים ב-Play Console ולא כאן; הערך בשקלים הוא
-// הצעה בלבד שמופיעה בתיעוד, והלקוח מציג את המחיר שחנות Google מחזירה.
+// חבילות. המחיר הקובע לתצוגה ולחיוב הוא המחיר ש-Google Play מחזיר
+// מהמוצר ב-Play Console, לא הערך כאן. proposedIls הוא תיעוד בלבד ותואם
+// את טיוטות המוצרים ב-Play נכון ל-20.12.2026. חבילות legacy נשמרות
+// לקריאת רישומי רכישה ישנים בלבד: הן לא מוצגות ולא ניתנות לרכישה.
 const PACKS = {
   coins_500: { coins: 500, proposedIls: 9.9 },
   coins_1500: { coins: 1500, proposedIls: 24.9 },
@@ -28,10 +30,10 @@ const PACKS = {
 
 // חבילות קריסטלים מתכלות, כבויות עד שמוגדר Play. אין פרסומות או מוצר להסרתן.
 Object.assign(PACKS, {
-  gems_100: { gems: 100, proposedIls: 3.9 },
-  gems_550: { gems: 550, proposedIls: 17.9 },
-  gems_1200: { gems: 1200, proposedIls: 34.9 },
-  gems_2800: { gems: 2800, proposedIls: 69.9 },
+  gems_100: { gems: 100, proposedIls: 3.5 },
+  gems_550: { gems: 550, proposedIls: 14.9 },
+  gems_1200: { gems: 1200, proposedIls: 29.9 },
+  gems_2800: { gems: 2800, proposedIls: 59.9 },
 });
 for (const id of ['coins_500', 'coins_1500', 'coins_4000', 'bolts_6', 'bolts_20']) PACKS[id].legacy = true;
 
@@ -100,11 +102,17 @@ async function consume(productId, purchaseToken) {
   await play(`/purchases/products/${encodeURIComponent(productId)}/tokens/${encodeURIComponent(purchaseToken)}:consume`, 'POST');
 }
 
+/** חבילה שניתן לרכוש כעת: רק ארבע חבילות הקריסטלים, בלי legacy. */
+function sellablePack(productId) {
+  const pack = Object.hasOwn(PACKS, productId) ? PACKS[productId] : null;
+  return pack && !pack.legacy ? pack : null;
+}
+
 function publicConfig() {
   return { enabled: enabled(), packs: enabled() ? Object.entries(PACKS).filter(([, p]) => !p.legacy).map(([id, p]) => ({ id, gems: p.gems || 0 })) : [] };
 }
 
 module.exports = {
-  PACKS, enabled, verify, consume, acknowledge, publicConfig,
+  PACKS, enabled, verify, consume, acknowledge, publicConfig, sellablePack,
   _test: { setFetch(f) { fetchImpl = f; }, force(v) { forcedEnabled = v; }, reset() { fetchImpl = (...a) => fetch(...a); forcedEnabled = null; tokenCache = null; } },
 };

@@ -235,7 +235,7 @@ app.post('/api/me/purchase', withUser(async (req, res, user) => {
   if (!billing.enabled()) return res.status(503).json({ error: 'רכישות לא זמינות כרגע' });
   const productId = String(req.body?.productId || '');
   const token = String(req.body?.purchaseToken || '');
-  const pack = Object.hasOwn(billing.PACKS, productId) ? billing.PACKS[productId] : null;
+  const pack = billing.sellablePack(productId);
   if (!pack || token.length < 10 || token.length > 4096) return res.status(400).json({ error: 'בקשת רכישה לא תקינה' });
   const owner = await accounts.purchaseOwner(token);
   if (owner && owner !== user.id) return res.status(409).json({ error: 'הרכישה הזו שייכת לחשבון אחר' });

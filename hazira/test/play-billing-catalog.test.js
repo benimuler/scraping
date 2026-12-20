@@ -55,3 +55,17 @@ test('all four crystal SKUs use the matching Play product and require a complete
     else process.env.PLAY_SERVICE_ACCOUNT_JSON = accountJson;
   }
 });
+
+test('only the four crystal packs are sellable; legacy and adfree are rejected', () => {
+  for (const id of ['gems_100', 'gems_550', 'gems_1200', 'gems_2800']) {
+    assert.ok(billing.sellablePack(id), id);
+  }
+  for (const id of ['coins_500', 'coins_1500', 'coins_4000', 'bolts_6', 'bolts_20', 'adfree', 'nope', '']) {
+    assert.equal(billing.sellablePack(id), null, id);
+  }
+  // תיעוד המחירים תואם את טיוטות Play; המחיר הקובע הוא מה ש-Play מחזיר.
+  assert.deepEqual(
+    ['gems_100', 'gems_550', 'gems_1200', 'gems_2800'].map((id) => billing.PACKS[id].proposedIls),
+    [3.5, 14.9, 29.9, 59.9],
+  );
+});
