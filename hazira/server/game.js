@@ -65,6 +65,9 @@ class Game {
     this.mode = config.mode === 'board' ? 'board' : 'duel';
     // חדר מדורג: {roomId} מתוך economy.החדרים. null = משחק ידידות בלי סליקה.
     this.ranked = config.ranked || null;
+    // משחק חבר מדורג: סליקה כמו מדורג, אבל הקטגוריה בבחירת השחקנים.
+    this.friend = !!config.friend;
+    this._randomCategories = config.randomCategories; // undefined = נגזר מ-ranked
     this.settlement = null; // נתוני הסליקה, ממולאים על ידי השרת אחרי match_end
     this.hooks = config.hooks || {};
     this.code = null;
@@ -90,6 +93,8 @@ class Game {
     this.readinessEpoch = 0;
     this._resumePhase = null;
   }
+
+  get randomCategories() { return this._randomCategories ?? !!this.ranked; }
 
   // ---------------------------------------------------------------- שחקנים
 
@@ -290,7 +295,7 @@ class Game {
     if (this.players.size !== 2 || [...this.players.values()].some(p => !p.connected)) {
       throw new Error('ממתינים ששני המתמודדים יהיו מחוברים');
     }
-    if (action === 'newmatch' && categoryId && !this.ranked) this._chooseNextCategory(playerId, categoryId);
+    if (action === 'newmatch' && categoryId && !this.randomCategories) this._chooseNextCategory(playerId, categoryId);
     this.readyIds.add(playerId);
     if (this.readyIds.size < 2) {
       if (action === 'resume' || action === 'rematch') this._armReadyTimer();
@@ -487,7 +492,7 @@ class Game {
     const defender = this.players.get(defenderId);
     // סיבוב מכריע מתנהל בקטגוריה אקראית שלא שייכת לאף מתמודד — אחרת
     // הדו־קרב מתנהל כרגיל בקטגוריה של המותקף
-    const effectiveCategoryId = this.ranked
+    const effectiveCategoryId = this.randomCategories
       ? this._randomRankedCategory()
       : (categoryId || defender.categoryId);
     const deck = this.content.deck(effectiveCategoryId, this.rand);
@@ -720,7 +725,7 @@ class Game {
 
     // ניצח המותקף — הוא יורש את הקטגוריה של המאתגר
     let inheritedCategory = null;
-    if (winnerId === duel.defenderId && !this.ranked) {
+    if (winnerId === duel.defenderId && !this.randomCategories) {
       inheritedCategory = this.players.get(duel.challengerId).categoryId;
       winner.categoryId = inheritedCategory;
     }
@@ -991,7 +996,8 @@ class Game {
       mode: this.mode,
       quick: !!this.config.quick,
       pendingCategory: this.pendingCategory,
-      randomCategories: !!this.ranked,
+      randomCategories: !!this.randomCategories,
+      friend: !!this.friend,
       readiness: {
         epoch: this.readinessEpoch,
         playerIds: [...this.readyIds],

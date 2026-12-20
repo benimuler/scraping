@@ -4,7 +4,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const WebSocket = require('ws');
 
-const { server, content } = require('../server/index');
+const { server, content, rooms } = require('../server/index');
 
 /**
  * בדיקת קצה־לקצה: שרת אמיתי, שלושה חיבורי WebSocket אמיתיים —
@@ -181,11 +181,9 @@ test('הודעת דיבור ממי שאינו בתורו לא משפיעה', asy
 });
 
 test('דו־קרב עצמאי: שני טלפונים, הכרעה על השעון וריאנץ׳ שמחליף תפקידים', async () => {
-  const { code } = await fetch(`http://${base}/api/rooms`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ config: { mode: 'duel', clockMs: 2000 } }),
-  }).then((r) => r.json());
+  // מכניקת דו־קרב נבדקת בחדר שנוצר ישירות; יצירת דו־קרב דרך ה-API
+  // היא משחק חבר לרשומים בלבד ונבדקת ב-friend-ranked.test.js.
+  const { code } = rooms.create({ mode: 'duel', clockMs: 2000, ranked: { roomId: 'classic' }, friend: true, randomCategories: false });
 
   const dana = client('player', { code, name: 'דנה', categoryId: 'flags-europe' });
   const yossi = client('player', { code, name: 'יוסי', categoryId: 'mammals' });
@@ -241,11 +239,7 @@ test('דו־קרב עצמאי: שני טלפונים, הכרעה על השעון
 });
 
 test('דו־קרב מקבל שני מתמודדים בלבד', async () => {
-  const { code } = await fetch(`http://${base}/api/rooms`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ config: { mode: 'duel' } }),
-  }).then((r) => r.json());
+  const { code } = rooms.create({ mode: 'duel', ranked: { roomId: 'classic' }, friend: true, randomCategories: false });
 
   const a = client('player', { code, name: 'א' });
   const b = client('player', { code, name: 'ב' });
@@ -261,7 +255,8 @@ test('דו־קרב מקבל שני מתמודדים בלבד', async () => {
 
 test('צופה לא יכול לבצע פעולות של מתמודד', async () => {
   const { code } = await fetch(`http://${base}/api/rooms`, {
-    method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}',
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ config: { mode: 'board' } }),
   }).then((r) => r.json());
 
   const board = client('board', { code });

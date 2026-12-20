@@ -110,20 +110,29 @@ updateMicUi();
 // ------------------------------------------------------------ טופס כניסה
 
 const params = new URLSearchParams(location.search);
-const quickMode = params.get('quick') === '1';
 const urlCode = (params.get('code') || '').trim().toUpperCase();
+// המסך הראשי הוא המשחק האקראי. משחק חבר (קוד הזמנה) הוא פעולה משנית,
+// ונכנסים אליו רק במפורש: ?friend=1 או קישור הזמנה עם קוד.
+const friendMode = params.get('friend') === '1' || !!urlCode;
+const quickMode = !friendMode;
 const stored = readStored();
 $('f-code').value = (params.get('code') || stored.code || '').toUpperCase();
 $('f-name').value = stored.name || '';
-// במשחק מהיר אין קוד — היריב משובץ אוטומטית מול שחקן אקראי אחר שמחכה
+// במשחק אקראי אין קוד — היריב משובץ אוטומטית. במשחק חבר הקוד הוא ההזמנה.
 if (quickMode) { $('code-field').hidden = true; $('f-code').required = false; $('join-submit').hidden = true; }
+if (friendMode) {
+  $('friend-note').hidden = false;
+  $('friend-create').hidden = false;
+  $('join-submit').textContent = 'הצטרפות עם קוד';
+}
 
 // ------------------------------------------------ חדרים מדורגים במשחק מהיר
 //
-// משתמש מחובר רואה את כרטיסי החדרים של מנגנון הגביעים והמטבעות; אורח
-// ממשיך במשחק הידידות הרגיל בלי שינוי. חדר נועל כשהוא סגור בשרת, כשהוא
-// עוד לא נפתח לשחקן, או כשאין כיסוי לדמי הכניסה.
-let quickRoomId = null;
+// רק רשומים משחקים. כרטיסי החדרים מוצגים במסך האקראי ובמשחק חבר;
+// במשחק חבר החדר קובע את דמי הכניסה והגביעים, כמו במדורג.
+// חדר נועל כשהוא סגור בשרת, כשהוא עוד לא נפתח לשחקן, או כשאין כיסוי.
+let quickRoomId = 'classic';
+let friendRoomLocked = false; // הצטרפות עם קוד: החדר נקבע על ידי המזמין
 let economyConfig = null;
 
 // ⚡ ברקים: השרת שולח כמה יש ובעוד כמה זמן יחזור הבא; הלקוח רק סופר לאחור.
@@ -161,7 +170,7 @@ let energyShown = -1;
 
 let roomsLoading = false;
 async function loadRankedRooms() {
-  if (!quickMode || !account || roomsLoading) return;
+  if (!account || roomsLoading) return;
   roomsLoading = true;
   // Show the rooms area immediately with a loading note, so a slow
   // (sleeping free-tier) server does not look like missing features.
@@ -317,7 +326,7 @@ $('daily-btn')?.addEventListener('click', async () => {
 function syncCategoryField() {
   const sel = $('f-cat');
   const field = sel?.closest('.field');
-  if (field) field.hidden = !!(quickMode && quickRoomId);
+  if (field) field.hidden = !!quickMode;
 }
 
 function renderRankedRooms() {
@@ -328,15 +337,10 @@ function renderRankedRooms() {
   syncCategoryField();
   const myHighest = profile.highestTrophyPoints | 0;
   const myCoins = profile.coins | 0;
-  const cards = [{ friendly: true }, ...economyConfig.rooms, ...(economyConfig.events || []).map((e) => ({ ...e, isEvent: true }))];
+  const cards = [...economyConfig.rooms, ...(friendMode ? [] : (economyConfig.events || []).map((e) => ({ ...e, isEvent: true })))];
   const cost = economyConfig.rankedEnergyCost || 2;
   let evHeaderDone = false;
   $('room-cards').innerHTML = cards.map((r) => {
-    if (r.friendly) {
-      return `<button type="button" class="room-card ${!quickRoomId ? 'on' : ''}" data-room="">
-        ${roomArt('friendly')}<div class="body"><div class="rc-head"><b>משחק חבר</b></div>
-        <div class="pr"><div class="prize">בחינם</div></div></div></button>`;
-    }
     let head = '';
     if (r.isEvent && !evHeaderDone) { evHeaderDone = true; head = '<div class="room-section">אירוע מיוחד</div>'; }
     const tickets = profile.tickets | 0;
@@ -347,7 +351,8 @@ function renderRankedRooms() {
       : !r.available ? 'נסגר זמנית'
       : myHighest < r.unlockTrophies ? `נפתח ב-${r.unlockTrophies} 🏆`
       : energyNow().energy < cost ? `חסר ⚡ — הבא בעוד ${energyLabel().timer || '0:00'}`
-      : myCoins < r.entryCoins ? `חסרים 🪙 ${r.entryCoins - myCoins}` : null;
+      : myCoins < r.entryCoins ? `חסרים 🪙 ${r.entryCoins - myCoins}`
+      : friendRoomLocked && quickRoomId !== r.id ? 'החדר נקבע על ידי המזמין' : null;
     const prize = r.isEvent
       ? `<span>${ICON.star}</span>${r.winPoints}`
       : `<span>${ICON.coin}</span>${r.winCoins}<span>${ICON.trophy}</span>${r.winTrophies}`;
@@ -400,7 +405,8 @@ $('room-cards').addEventListener('click', (e) => {
   quickRoomId = btn.dataset.room || null;
   syncCategoryField();
   renderRankedRooms();
-  // לחיצה על כרטיס החדר נכנסת ישר לזירה, בלי כפתור נוסף
+  // במסך האקראי לחיצה על חדר נכנסת ישר לתור. במשחק חבר היא רק בוחרת
+  // חדר, ואז פותחים הזמנה או מצטרפים עם קוד.
   if (quickMode && !joinBusy) { joinBusy = true; $('join-form').requestSubmit(); setTimeout(() => { joinBusy = false; }, 1500); }
 });
 let joinBusy = false;
@@ -417,11 +423,42 @@ $('join-form').addEventListener('submit', (e) => {
   const code = $('f-code').value.trim().toUpperCase();
   const name = $('f-name').value.trim();
   if (!name) return;
-  if (quickMode) return startQuickMatch(name, $('f-cat').value || null);
+  if (quickMode) return startQuickMatch(name, null);
+  if (!account) return showWelcomeError();
   if (!code) return;
   // מזהה שחקן נשמר רק אם חוזרים לאותה זירה — אחרת מצטרפים מחדש
   const playerId = stored.code === code ? stored.playerId : null;
   join({ code, name, categoryId: $('f-cat').value || null, playerId });
+});
+
+function showWelcomeError() {
+  show('welcome');
+  toast('רק משתמשים רשומים יכולים לשחק — הירשמו או התחברו');
+}
+
+$('friend-create')?.addEventListener('click', async () => {
+  const name = $('f-name').value.trim();
+  if (!account) return showWelcomeError();
+  if (!name || !quickRoomId) return;
+  const btn = $('friend-create');
+  btn.disabled = true;
+  $('join-error').hidden = true;
+  try {
+    const res = await fetch('/api/rooms', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${auth.getToken()}` },
+      body: JSON.stringify({ roomId: quickRoomId }),
+    });
+    const out = await res.json();
+    if (!res.ok) throw new Error(out.error || 'לא הצלחתי לפתוח הזמנה');
+    $('f-code').value = out.code;
+    join({ code: out.code, name, categoryId: $('f-cat').value || null, playerId: null });
+  } catch (err) {
+    $('join-error').textContent = err.message;
+    $('join-error').hidden = false;
+  } finally {
+    btn.disabled = false;
+  }
 });
 
 function join({ code, name, categoryId, playerId }) {
@@ -469,7 +506,7 @@ async function startQuickMatch(name, categoryId) {
     const res = await fetch('/api/quickmatch', {
       method: 'POST',
       headers: { 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}) },
-      body: JSON.stringify({ name, categoryId: quickRoomId ? null : categoryId, roomId: quickRoomId }),
+      body: JSON.stringify({ name, categoryId: null, roomId: quickRoomId }),
     });
     const out = await res.json();
     if (!res.ok) throw new Error(out.error || 'לא הצלחתי להצטרף לתור');
@@ -516,8 +553,8 @@ $('quick-cancel').addEventListener('click', () => cancelQuickMatch());
 // ------------------------------------------------------------ חשבון
 
 /**
- * מחליט על מסך הפתיחה: חיבור חוזר לדו־קרב פתוח, חשבון קיים, או בחירה
- * בין הרשמה לאורח. מצב אורח חייב להישאר זמין תמיד — גם כשאין מסד נתונים.
+ * מחליט על מסך הפתיחה: רק רשומים יכולים לשחק, אז בלי חשבון מחובר
+ * נשארים במסך הרשמה/כניסה. חיבור חוזר לדו־קרב פתוח רק עם חשבון.
  */
 async function bootstrap() {
   accountsAvailable = await auth.accountsAvailable();
@@ -535,11 +572,11 @@ async function bootstrap() {
   // קישור הזמנה לחדר אחר או כניסה למשחק מהיר גוברים על החדר השמור,
   // אחרת מי שנשאר בחדר מת נתקע בו בכל כניסה.
   const explicitTarget = quickMode || (urlCode && urlCode !== stored.code);
-  if (stored.code && stored.playerId && stored.name && !explicitTarget) {
+  if (account && stored.code && stored.playerId && stored.name && !explicitTarget) {
     return join({ code: stored.code, name: stored.name, playerId: stored.playerId });
   }
-  if (account || auth.isGuest() || !accountsAvailable) {
-    if (!accountsAvailable) auth.setGuest(true);
+  if (account) {
+    if (friendMode && urlCode) loadFriendRoom(urlCode);
     return show('join');
   }
   $('welcome-guest-note').hidden = accountsAvailable;
@@ -548,10 +585,6 @@ async function bootstrap() {
 
 $('go-register').addEventListener('click', () => openAuth('register'));
 $('go-login').addEventListener('click', () => openAuth('login'));
-$('go-guest').addEventListener('click', () => {
-  auth.setGuest(true);
-  show('join');
-});
 $('auth-back').addEventListener('click', () => show('welcome'));
 
 function openAuth(mode) {
@@ -577,7 +610,22 @@ function afterLogin(out) {
   loadRankedRooms();
   recoverPurchases();
   $('f-name').value = account.displayName;
+  if (friendMode && urlCode) loadFriendRoom(urlCode);
   show('join');
+}
+
+// הצטרפות עם קוד: החדר והעלות נקבעו על ידי המזמין, אז נועלים את הבחירה.
+async function loadFriendRoom(code) {
+  try {
+    const res = await fetch(`/api/rooms/${encodeURIComponent(code)}`);
+    if (!res.ok) return;
+    const out = await res.json();
+    if (out.ranked?.roomId) {
+      quickRoomId = out.ranked.roomId;
+      friendRoomLocked = true;
+      renderRankedRooms();
+    }
+  } catch { /* השרת יאכוף בכל מקרה בהצטרפות ובגבייה */ }
 }
 
 let googleReady = false;
@@ -984,10 +1032,10 @@ const playerById = (id) => state.players.find((p) => p.id === id) || null;
 function renderWait() {
   show('wait');
   $('wait-name').textContent = me.name;
-  $('wait-cat').textContent = state.ranked ? 'קטגוריה אקראית בכל סיבוב' : me.category;
+  $('wait-cat').textContent = state.randomCategories ? 'קטגוריה אקראית בכל סיבוב' : me.category;
 
   const duelMode = state.mode === 'duel';
-  const quickRoom = !!state.quick;
+  const quickRoom = !!state.quick; // משחק חבר מציג הזמנה, אקראי לא
   const ready = state.players.length >= 2 && state.players.every(p => p.connected);
   const mineReady = state.readiness?.playerIds.includes(me.id);
   const paused = state.phase === 'duel_paused';

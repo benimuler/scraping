@@ -230,14 +230,13 @@ T('ברקים: מדורג עולה שני ברקים, אפס חוסם, אחד ח
   assert.equal((await profileOf(a)).energy, 4);
   assert.equal((await profileOf(b)).energy, 4);
   ca.sock.close(); cb.sock.close();
-  // אפס ברקים: מדורג נחסם, ידידות עדיין עובד
+  // אפס ברקים: מדורג נחסם, ואין יותר משחק חינם בלי חדר
   await accounts.saveProfile(a.id, { ...(await profileOf(a)), energy: 0, energyAt: Date.now() });
   const blocked = await post('/api/quickmatch', { name: a.name, roomId: 'classic' }, a.token);
   assert.equal(blocked.status, 403);
   assert.equal((await profileOf(a)).coins <= 500, true);
   const friendly = await post('/api/quickmatch', { name: a.name }, a.token);
-  assert.equal(friendly.status, 200);
-  await fetch(`http://${base}/api/quickmatch/${friendly.body.ticket}`, { method: 'DELETE' });
+  assert.equal(friendly.status, 400); // חייבים לבחור חדר; אין משחק חינם
   // 31 דקות אחרי: ברק אחד חזר, ו-/api/me מדווח נכון
   await accounts.saveProfile(a.id, { ...(await profileOf(a)), energy: 0, energyAt: Date.now() - 31 * 60 * 1000 });
   me = await get('/api/me', a.token);

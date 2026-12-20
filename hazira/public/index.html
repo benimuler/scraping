@@ -29,16 +29,16 @@
   <p class="tagline">דו־קרב ראש בראש. שני טלפונים, תמונות על המסך,<br>ושעון שרץ רק למי שהתור שלו.</p>
 
   <div class="choice">
-    <button class="btn primary lg" id="open-duel">פתיחת דו־קרב</button>
-    <a class="btn lg" href="/player.html">הצטרפות עם קוד</a>
-    <a class="btn lg" href="/player.html?quick=1">משחק מהיר מול יריב אקראי</a>
+    <a class="btn primary lg" href="/player.html?quick=1">משחק אקראי</a>
+    <a class="btn lg" href="/player.html?friend=1">משחק חבר עם קוד הזמנה</a>
   </div>
+  <p class="tagline" style="margin-top:16px">רק משתמשים רשומים יכולים לשחק. משחק חבר עולה כמו חדר מדורג ומשחקים בו על גביעים.</p>
 
   <div class="how">
     <ol>
-      <li>אחד פותח דו־קרב ומקבל קוד, או שניכם נכנסים למשחק מהיר ומחכים ליריב אקראי.</li>
-      <li>השני סורק את ה-QR או מקליד את הקוד.</li>
-      <li>כל אחד בוחר קטגוריה — <b>ונלחמים בקטגוריה של היריב</b>.</li>
+      <li>במשחק אקראי בוחרים חדר ומחכים ליריב אקראי. הקטגוריה אקראית בכל סיבוב.</li>
+      <li>במשחק חבר אחד פותח הזמנה ומקבל קוד, והשני סורק את ה-QR או מקליד את הקוד. כל אחד בוחר קטגוריה — <b>ונלחמים בקטגוריה של היריב</b>.</li>
+      <li>שני המצבים עולים מטבעות וברקים לפי החדר, ומשחקים על גביעים.</li>
       <li>מופיעה תמונה — פשוט אומרים בקול מה רואים.</li>
       <li>ראשון לשני ניצחונות לוקח את המשחק. ב-1:1 — סיבוב מכריע בקטגוריה אקראית.</li>
     </ol>
@@ -61,18 +61,6 @@
     const { code } = await res.json();
     location.href = `${target}?code=${code}`;
   }
-
-  document.getElementById('open-duel').addEventListener('click', async (e) => {
-    const btn = e.currentTarget;
-    btn.disabled = true;
-    btn.textContent = 'פותח דו־קרב…';
-    try {
-      await createRoom('duel', '/player.html');
-    } catch {
-      btn.disabled = false;
-      btn.textContent = 'לא הצלחתי לפתוח — נסו שוב';
-    }
-  });
 
   document.getElementById('open-board').addEventListener('click', async (e) => {
     e.preventDefault();

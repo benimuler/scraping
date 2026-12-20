@@ -34,17 +34,16 @@
     <button class="chip" id="open-account" type="button" hidden>👤</button>
   </header>
 
-  <!-- בחירת מצב: חשבון או אורח -->
+  <!-- רק רשומים יכולים לשחק -->
   <section class="screen center" id="s-welcome" hidden>
     <div class="logo">דו קרב <span>תמונות</span></div>
-    <p class="muted welcome-note">עם חשבון ההתקדמות נשמרת בין מכשירים ונכנסת לטבלת השיאים.</p>
+    <p class="muted welcome-note">רק משתמשים רשומים יכולים לשחק. ההתקדמות נשמרת בין מכשירים ונכנסת לטבלת השיאים.</p>
     <div class="decide-buttons">
       <button class="btn primary lg block" id="go-register">הרשמה</button>
       <button class="btn lg block" id="go-login">כבר יש לי חשבון</button>
-      <button class="btn ghost block" id="go-guest">המשך כאורח</button>
     </div>
     <p class="muted hint" id="welcome-guest-note" hidden>
-      חשבונות אינם זמינים כרגע — המשחק ירוץ במצב אורח.
+      חשבונות אינם זמינים כרגע — אי אפשר לשחק עד שיחזרו.
     </p>
   </section>
 
@@ -101,6 +100,8 @@
         <div id="daily-claim" hidden><div class="streak" id="daily-streak"></div><button type="button" class="btn ghost block" id="daily-btn"></button></div>
         <div class="room-cards" id="room-cards"></div>
       </div>
+      <p class="muted hint" id="friend-note" hidden>משחק חבר עולה כמו החדר שנבחר (מטבעות + 2 ברקים) ומשחקים על גביעים. פתחו הזמנה ושלחו קוד, או הצטרפו עם קוד שקיבלתם.</p>
+      <button class="btn primary block lg" type="button" id="friend-create" hidden>פתיחת הזמנה לחבר</button>
       <button class="btn primary block lg" type="submit" id="join-submit">כניסה לזירה</button>
       <div class="error" id="join-error" hidden></div>
     </form>
