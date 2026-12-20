@@ -159,13 +159,36 @@ function renderEnergyChip() {
 setInterval(() => { renderEnergyChip(); if (!document.hidden && energyNow().energy !== energyShown) { energyShown = energyNow().energy; renderRankedRooms(); } }, 1000);
 let energyShown = -1;
 
+let roomsLoading = false;
 async function loadRankedRooms() {
-  if (!quickMode || !account) return;
+  if (!quickMode || !account || roomsLoading) return;
+  roomsLoading = true;
+  // Show the rooms area immediately with a loading note, so a slow
+  // (sleeping free-tier) server does not look like missing features.
+  const field = $('rooms-field');
+  if (field && !economyConfig?.rooms) {
+    field.hidden = false;
+    $('room-cards').innerHTML = '<p class="muted" role="status">טוען חדרים, בונוס יומי וחנות…</p>';
+  }
   try {
-    economyConfig = await (await fetch('/api/economy')).json();
-  } catch { return; }
-  if (!economyConfig?.rooms) return;
-  renderRankedRooms();
+    for (let attempt = 0; attempt < 6; attempt++) {
+      try {
+        const res = await fetch('/api/economy');
+        if (!res.ok) throw new Error(`economy ${res.status}`);
+        economyConfig = await res.json();
+        if (economyConfig?.rooms) { renderRankedRooms(); return; }
+        throw new Error('economy without rooms');
+      } catch {
+        if (attempt < 5) await new Promise((r) => setTimeout(r, 2000 * (attempt + 1)));
+      }
+    }
+    if (field && !economyConfig?.rooms) {
+      $('room-cards').innerHTML = '<p class="muted" role="alert">לא הצלחנו לטעון את החדרים. <button type="button" class="btn ghost" id="rooms-retry">נסו שוב</button></p>';
+      $('rooms-retry')?.addEventListener('click', () => loadRankedRooms());
+    }
+  } finally {
+    roomsLoading = false;
+  }
 }
 
 // ------------------------------------------- קניית מטבעות (Google Play)
