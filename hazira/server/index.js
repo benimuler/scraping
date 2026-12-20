@@ -45,6 +45,9 @@ app.use(express.json());
 // תמונות המשחק המאוחסנות אצלנו (במקום hotlinking לוויקימדיה) — שמות מגובבי
 // תוכן, אז אפשר לשמור במטמון הדפדפן לתמיד. לפני הסטטי הכללי כדי שיתפוס קודם.
 app.use('/img', express.static(path.join(PUBLIC_DIR, 'img'), { maxAge: '30d', immutable: true }));
+// הבית נכנס ישר למשחק האקראי — בלי מסך ביניים. משחק חבר הוא פעולה
+// משנית בתוך אותו מסך (?friend=1 או קישור הזמנה עם קוד).
+app.get(['/', '/index.html'], (req, res) => res.sendFile(path.join(PUBLIC_DIR, 'player.html')));
 app.use(express.static(PUBLIC_DIR));
 app.use('/media', express.static(MEDIA_DIR, { maxAge: '1h' }));
 // שירות קובץ assetlinks.json לאימות TWA (Express מתעלם מ-dotfiles כברירת מחדל)

@@ -119,7 +119,7 @@ const stored = readStored();
 $('f-code').value = (params.get('code') || stored.code || '').toUpperCase();
 $('f-name').value = stored.name || '';
 // במשחק אקראי אין קוד — היריב משובץ אוטומטית. במשחק חבר הקוד הוא ההזמנה.
-if (quickMode) { $('code-field').hidden = true; $('f-code').required = false; $('join-submit').hidden = true; }
+if (quickMode) { $('code-field').hidden = true; $('f-code').required = false; $('join-submit').hidden = true; $('friend-link').hidden = false; }
 if (friendMode) {
   $('friend-note').hidden = false;
   $('friend-create').hidden = false;
