@@ -104,6 +104,14 @@
       <button class="btn primary block lg" type="button" id="friend-create" hidden>פתיחת הזמנה לחבר</button>
       <button class="btn primary block lg" type="submit" id="join-submit">כניסה לזירה</button>
       <a class="btn ghost block" id="friend-link" href="/player.html?friend=1" hidden>משחק חבר עם קוד הזמנה</a>
+      <div class="field" id="referral-box" hidden>
+        <label>הזמינו חבר, קבלו 500 מטבעות</label>
+        <p class="muted hint">כשחבר חדש נרשם מהקישור שלכם ומסיים משחק ראשון על גביעים, שניכם מקבלים 500 מטבעות. 3 חברים: עוד 1,000. 10 חברים: עוד 5,000.</p>
+        <p class="muted hint" id="referral-progress"></p>
+        <input id="referral-link" readonly dir="ltr">
+        <button class="btn ghost block" type="button" id="referral-share">שיתוף הזמנה לחבר</button>
+        <button class="btn ghost block" type="button" id="referral-copy">העתקת קישור</button>
+      </div>
       <div class="error" id="join-error" hidden></div>
     </form>
     <p class="muted" style="text-align:center;margin-top:14px"><a href="/privacy.html" style="color:inherit">פרטיות ומחיקת חשבון</a></p>

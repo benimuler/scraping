@@ -54,9 +54,9 @@ export async function accountsAvailable() {
   }
 }
 
-export async function register({ username, password, displayName, email }) {
+export async function register({ username, password, displayName, email, referralCode }) {
   const out = await call('/api/auth/register', {
-    method: 'POST', body: { username, password, displayName, email }, token: null,
+    method: 'POST', body: { username, password, displayName, email, referralCode }, token: null,
   });
   setToken(out.token);
   setGuest(false);
@@ -77,8 +77,8 @@ export async function login({ username, password }) {
   return out;
 }
 
-export async function googleLogin(credential) {
-  const out = await call('/api/auth/google', { method: 'POST', body: { credential }, token: null });
+export async function googleLogin(credential, referralCode) {
+  const out = await call('/api/auth/google', { method: 'POST', body: { credential, referralCode }, token: null });
   setToken(out.token);
   setGuest(false);
   return out;

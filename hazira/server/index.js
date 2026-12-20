@@ -17,6 +17,7 @@ const db = require('./db');
 const accounts = require('./accounts');
 const economy = require('./economy');
 const billing = require('./billing');
+const referrals = require('./referrals');
 
 // לוגיקת הניסיון והגביעים משותפת לשרת ולטלפון.
 let progression = null;
@@ -174,7 +175,8 @@ app.post('/api/auth/google', guarded(async (req, res) => {
   if (!GOOGLE_CLIENT_ID) return res.status(503).json({ error: 'כניסה עם גוגל עדיין לא זמינה' });
   const g = typeof req.body?.credential === 'string' ? await verifyGoogleToken(req.body.credential) : null;
   if (!g) return res.status(401).json({ error: 'האימות מול גוגל נכשל, נסו שוב' });
-  const { user } = await accounts.loginWithGoogle(g, starterProfile);
+  const { user, created } = await accounts.loginWithGoogle(g, starterProfile);
+  if (created && req.body?.referralCode) await referrals.record(user.id, req.body.referralCode).catch(() => {});
   const token = await accounts.createSession(user.id);
   const profile = await accountProfile(user);
   res.json({ token, user, profile });
@@ -188,6 +190,7 @@ app.get('/api/economy', (_req, res) => {
 
 app.post('/api/auth/register', guarded(async (req, res) => {
   const user = await accounts.register(req.body || {}, starterProfile);
+  if (req.body?.referralCode) await referrals.record(user.id, req.body.referralCode).catch(() => {});
   const token = await accounts.createSession(user.id);
   const profile = await accountProfile(user);
   res.json({ token, user, profile });
@@ -208,6 +211,12 @@ app.post('/api/auth/logout', guarded(async (req, res) => {
 app.get('/api/me', withUser(async (_req, res, user) => {
   const profile = await accountProfile(user);
   res.json({ user, profile });
+}));
+
+app.get('/api/me/referral', withUser(async (req, res, user) => {
+  const st = await referrals.status(user.id);
+  const base = `${req.protocol}://${req.get('host')}`;
+  res.json({ ...st, link: `${base}/?ref=${st.code}` });
 }));
 
 // מחיקת חשבון לפי בקשת המשתמש עצמו (Play דורש נתיב מחיקה זמין).
@@ -691,6 +700,8 @@ async function settleSeriesMatch(room, { winnerId, loserId }, attempt = 0) {
       game.settlement = { settled: false, missing: result?.missing, roomId };
       return broadcastEconomy(room);
     }
+    // משחק גביעים ראשון שהושלם מזכה בהפניה (פעם אחת, אידמפוטנטי)
+    for (const uid of userIds) referrals.qualify(uid).catch(err => console.error('זיכוי הפניה נכשל:', err.message));
     game.settlement = {
       settled: true, roomId,
       winner: {

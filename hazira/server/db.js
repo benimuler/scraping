@@ -78,6 +78,25 @@ const SCHEMA = `
   );
   CREATE INDEX IF NOT EXISTS ranked_entries_open ON ranked_entries (opened_at) WHERE state = 'open';
 
+  ALTER TABLE users ADD COLUMN IF NOT EXISTS referral_code text;
+  CREATE UNIQUE INDEX IF NOT EXISTS users_referral_code_key ON users (referral_code) WHERE referral_code IS NOT NULL;
+  CREATE TABLE IF NOT EXISTS referrals (
+    invitee_id uuid PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    inviter_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    code text NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    qualified_at timestamptz,
+    CHECK (invitee_id <> inviter_id)
+  );
+  CREATE INDEX IF NOT EXISTS referrals_by_inviter ON referrals (inviter_id, qualified_at);
+  CREATE TABLE IF NOT EXISTS referral_milestones (
+    user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    milestone integer NOT NULL,
+    coins integer NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (user_id, milestone)
+  );
+
 `;
 
 let pool = null;

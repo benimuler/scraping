@@ -114,6 +114,10 @@ const urlCode = (params.get('code') || '').trim().toUpperCase();
 // המסך הראשי הוא המשחק האקראי. משחק חבר (קוד הזמנה) הוא פעולה משנית,
 // ונכנסים אליו רק במפורש: ?friend=1 או קישור הזמנה עם קוד.
 const friendMode = params.get('friend') === '1' || !!urlCode;
+// קוד הפניה נשמר עד ההרשמה, גם אם עוברים מסכים בדרך
+const refParam = (params.get('ref') || '').trim().toUpperCase();
+if (/^[A-Z0-9]{6,10}$/.test(refParam)) { try { localStorage.setItem('hazira:ref', refParam); } catch {} }
+const referralCode = () => { try { return localStorage.getItem('hazira:ref') || undefined; } catch { return undefined; } };
 const quickMode = !friendMode;
 const stored = readStored();
 $('f-code').value = (params.get('code') || stored.code || '').toUpperCase();
@@ -566,6 +570,7 @@ async function bootstrap() {
     $('f-name').value = account.displayName;
     loadRankedRooms();
     recoverPurchases();
+    loadReferral();
   }
 
   // חיבור חוזר אוטומטי לחדר השמור — רק כשאין בכתובת כוונה אחרת.
@@ -609,6 +614,7 @@ function afterLogin(out) {
   profile = out.profile || emptyProfile(out.user.displayName);
   loadRankedRooms();
   recoverPurchases();
+  loadReferral();
   $('f-name').value = account.displayName;
   if (friendMode && urlCode) loadFriendRoom(urlCode);
   show('join');
@@ -643,7 +649,7 @@ async function setupGoogle() {
     window.google.accounts.id.initialize({
       client_id: st.googleClientId,
       callback: async (resp) => {
-        try { afterLogin(await auth.googleLogin(resp.credential)); }
+        try { afterLogin(await auth.googleLogin(resp.credential, referralCode())); }
         catch (err) { $('auth-error').textContent = err.message; $('auth-error').hidden = false; }
       },
     });
@@ -663,7 +669,7 @@ $('auth-form').addEventListener('submit', async (e) => {
 
   try {
     const out = authMode === 'register'
-      ? await auth.register({ username, password, displayName: username, email })
+      ? await auth.register({ username, password, displayName: username, email, referralCode: referralCode() })
       : await auth.login({ username, password });
     afterLogin(out);
   } catch (err) {
@@ -672,6 +678,32 @@ $('auth-form').addEventListener('submit', async (e) => {
   } finally {
     submit.disabled = false;
   }
+});
+
+let referralState = null;
+async function loadReferral() {
+  try {
+    const res = await fetch('/api/me/referral', { headers: { authorization: `Bearer ${auth.getToken()}` } });
+    if (!res.ok) return;
+    referralState = await res.json();
+    $('referral-box').hidden = false;
+    $('referral-link').value = referralState.link;
+    const next = referralState.milestones.find(m => referralState.qualified < m.count);
+    $('referral-progress').textContent =
+      `הקוד שלכם: ${referralState.code} · חברים שסיימו משחק ראשון: ${referralState.qualified}` +
+      (next ? ` · עוד ${next.count - referralState.qualified} לפרס ${next.coins.toLocaleString('he-IL')} מטבעות` : ' · כל המדרגות הושלמו');
+  } catch { /* הזמנה היא תוספת, לא חוסמת משחק */ }
+}
+$('referral-share')?.addEventListener('click', async () => {
+  if (!referralState) return;
+  const text = `בואו לשחק איתי דו קרב תמונות! נרשמים מהקישור, מסיימים משחק ראשון על גביעים, ושנינו מקבלים 500 מטבעות: ${referralState.link}`;
+  if (navigator.share) { try { await navigator.share({ title: 'דו קרב תמונות', text }); return; } catch {} }
+  window.open(`https://wa.me/?text=${encodeURIComponent(text)}`, '_blank');
+});
+$('referral-copy')?.addEventListener('click', async () => {
+  if (!referralState) return;
+  try { await navigator.clipboard.writeText(referralState.link); $('referral-copy').textContent = 'הקישור הועתק'; }
+  catch { $('referral-link').select(); }
 });
 
 bootstrap();
