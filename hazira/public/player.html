@@ -19,19 +19,17 @@
 <main class="phone">
   <!-- סרגל התקדמות: נוכח במסכים שאינם דו־קרב -->
   <header class="topbar" id="topbar" hidden>
-    <button class="chip" id="open-trophies" type="button" aria-label="הישגים וגביעים" title="הישגים">
-      <span id="chip-trophies">🏆 0</span>
+    <button class="level-chip" id="open-account" type="button" hidden aria-label="הפרופיל שלי">
+      <span class="lvl-badge" id="chip-level-num">1</span>
+      <span class="lvl-meta"><span class="lvl" id="chip-level">רמה 1</span>
+      <span class="level-bar"><i id="chip-bar"></i></span></span>
     </button>
-    <button class="chip econ" id="chip-energy" type="button" data-store hidden aria-label="ברקים — פתיחת חנות" title="ברקים"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M13.5 2L5 13.5h5.5L9.5 22 19 9.5h-5.7z" fill="#5ee0ff" stroke="#1b9ed1" stroke-width="1"/></svg> <b id="chip-bolts">6</b> <small id="chip-bolt-timer"></small></button>
-    <button class="chip econ" id="chip-gemsbtn" type="button" data-store hidden aria-label="קריסטלים — פתיחת חנות" title="קריסטלים"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 22L2.5 9 6 3h12l3.5 6z" fill="#b57bff"/><path d="M2.5 9h19L12 22zM9 3l-1.5 6L12 22 16.5 9 15 3" fill="#e0c6ff" opacity=".55"/></svg> <b id="chip-gems">0</b></button>
-    <button class="chip econ" id="chip-economy" type="button" data-store hidden aria-label="מטבעות וגביעים — פתיחת חנות" title="מטבעות וגביעים"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10" fill="#ffb81f"/><circle cx="12" cy="12" r="7" fill="#ffe066"/><path d="M12 7l1.6 3.4 3.4.4-2.5 2.3.7 3.5L12 14.8 8.8 16.6l.7-3.5L7 10.8l3.4-.4z" fill="#e0920b"/></svg> <b id="chip-coins">0</b> <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3h10v6a5 5 0 01-10 0z" fill="#ffc83d"/><path d="M7 5H3v2a4 4 0 004 4M17 5h4v2a4 4 0 01-4 4" fill="none" stroke="#ffc83d" stroke-width="2"/><rect x="10.5" y="14" width="3" height="4" fill="#e0920b"/><rect x="7" y="18" width="10" height="3" rx="1.5" fill="#ffc83d"/></svg> <b id="chip-points">0</b></button>
-    <button class="chip" id="open-history" type="button" aria-label="היסטוריית דו־קרבות" title="היסטוריה">📜</button>
-    <button class="chip" id="open-board" type="button" aria-label="טבלת שיאים" title="טבלת שיאים">📊</button>
-    <div class="level-chip">
-      <span class="lvl" id="chip-level">רמה 1</span>
-      <span class="level-bar"><i id="chip-bar"></i></span>
+    <div class="wallet" role="group" aria-label="יתרות">
+      <button class="chip econ" id="chip-economy" type="button" data-store hidden aria-label="מטבעות — פתיחת חנות"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10" fill="#ffb81f"/><circle cx="12" cy="12" r="7" fill="#ffe066"/><path d="M12 7l1.6 3.4 3.4.4-2.5 2.3.7 3.5L12 14.8 8.8 16.6l.7-3.5L7 10.8l3.4-.4z" fill="#e0920b"/></svg><b id="chip-coins">0</b><span class="plus">+</span></button>
+      <button class="chip econ" id="chip-gemsbtn" type="button" data-store hidden aria-label="קריסטלים — פתיחת חנות"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 22L2.5 9 6 3h12l3.5 6z" fill="#b57bff"/><path d="M2.5 9h19L12 22zM9 3l-1.5 6L12 22 16.5 9 15 3" fill="#e0c6ff" opacity=".55"/></svg><b id="chip-gems">0</b><span class="plus">+</span></button>
+      <button class="chip econ" id="chip-energy" type="button" data-store hidden aria-label="ברקים — פתיחת חנות"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M13.5 2L5 13.5h5.5L9.5 22 19 9.5h-5.7z" fill="#5ee0ff" stroke="#1b9ed1" stroke-width="1"/></svg><b id="chip-bolts">6</b><small id="chip-bolt-timer"></small></button>
+      <button class="chip econ trophy-chip" id="open-trophies" type="button" aria-label="גביעים והישגים"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3h10v6a5 5 0 01-10 0z" fill="#ffc83d"/><path d="M7 5H3v2a4 4 0 004 4M17 5h4v2a4 4 0 01-4 4" fill="none" stroke="#ffc83d" stroke-width="2"/><rect x="10.5" y="14" width="3" height="4" fill="#e0920b"/><rect x="7" y="18" width="10" height="3" rx="1.5" fill="#ffc83d"/></svg><b id="chip-points">0</b><span class="sr" id="chip-trophies"></span></button>
     </div>
-    <button class="chip" id="open-account" type="button" hidden aria-label="החשבון שלי" title="החשבון שלי">👤</button>
   </header>
 
   <section class="screen center" id="s-loading" aria-busy="true">
@@ -105,8 +103,7 @@
         <select id="f-cat" name="categoryId"></select>
       </div>
       <div class="field" id="rooms-field" hidden>
-        <label>בחרו חדר</label>
-        <div id="buy-coins" hidden></div>
+        <label class="rooms-title">בחרו חדר · משחק אקראי על גביעים</label>
         <div id="daily-claim" hidden><div class="streak" id="daily-streak"></div><button type="button" class="btn ghost block" id="daily-btn"></button></div>
         <div class="room-cards" id="room-cards"></div>
       </div>
@@ -318,6 +315,13 @@
     <div class="account-row" id="account-row"></div>
     <div class="trophy-grid" id="trophy-grid"></div>
   </section>
+  <nav class="bottom-nav" id="bottom-nav" hidden aria-label="ניווט ראשי">
+    <button type="button" id="nav-home" class="on"><span class="nav-ic">⚔️</span><span>משחק</span></button>
+    <button type="button" id="nav-store"><span class="nav-ic">🛒</span><span>חנות</span></button>
+    <button type="button" id="nav-board"><span class="nav-ic">🏆</span><span>שיאים</span></button>
+    <button type="button" id="nav-history"><span class="nav-ic">📜</span><span>היסטוריה</span></button>
+    <button type="button" id="nav-profile"><span class="nav-ic">👤</span><span>פרופיל</span></button>
+  </nav>
 </main>
 
 <script type="module" src="/js/player.js"></script>

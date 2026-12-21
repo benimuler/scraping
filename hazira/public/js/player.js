@@ -356,7 +356,6 @@ function renderRankedRooms() {
   }
   $('rooms-field').hidden = false;
   renderDailyClaim();
-  renderBuyCoins();
   syncCategoryField();
   const myHighest = profile.highestTrophyPoints | 0;
   const myCoins = profile.coins | 0;
@@ -861,7 +860,7 @@ $('open-trophies').addEventListener('click', () => {
 });
 $('trophies-back').addEventListener('click', () => closeOverlay());
 
-$('open-history').addEventListener('click', async () => {
+$('nav-history').addEventListener('click', async () => {
   showOverlay('history');
   renderHistory(await fetchHistory());
 });
@@ -896,9 +895,9 @@ function renderStore() {
         <span class="price">${price}${curIcon(cur)}</span></button>`;
     }).join('')}</div>`;
   };
-  const packs = economyConfig.billing?.packs?.length ? economyConfig.billing.packs : [
+  const packs = [...(economyConfig.billing?.packs?.length ? economyConfig.billing.packs : [
     { id:'gems_100', gems:100, priceIls:3.5 }, { id:'gems_550', gems:550, priceIls:14.9 },
-    { id:'gems_1200', gems:1200, priceIls:29.9 }, { id:'gems_2800', gems:2800, priceIls:59.9 }];
+    { id:'gems_1200', gems:1200, priceIls:29.9 }, { id:'gems_2800', gems:2800, priceIls:59.9 }])].sort((a,b)=>a.gems-b.gems);
   const canBuy = !!economyConfig.billing?.enabled && 'getDigitalGoodsService' in window;
   const crystals = `<h3 class="store-sec">קריסטלים בתשלום</h3><div class="store-grid crystal-grid">${packs.map((pk) => `
     <button type="button" class="store-item crystal-pack" data-pack="${esc(pk.id)}" ${canBuy ? '' : 'disabled'}>
@@ -934,16 +933,17 @@ $('store-body').addEventListener('click', async (e) => {
   renderStore(); updateChips(); renderRankedRooms();
 });
 
-$('open-board').addEventListener('click', async () => {
+$('nav-board').addEventListener('click', async () => {
   showOverlay('board');
   renderLeaderboard(await fetchLeaderboard());
 });
 $('board-back').addEventListener('click', () => closeOverlay());
 
-$('open-account').addEventListener('click', () => {
-  renderTrophies();
-  showOverlay('trophies');
-});
+const openProfile = () => { renderTrophies(); showOverlay('trophies'); };
+$('open-account').addEventListener('click', openProfile);
+$('nav-profile').addEventListener('click', openProfile);
+$('nav-store').addEventListener('click', openStore);
+$('nav-home').addEventListener('click', () => { closeOverlay(); window.scrollTo({top:0,behavior:'smooth'}); });
 
 /**
  * היסטוריה של משתמש רשום מגיעה מהשרת. אורח מקבל את מה שנשמר בטלפון —
@@ -1060,11 +1060,11 @@ function renderTopbar(screen) {
   // מוסתר רק בדו־קרב, שם כל פיקסל שייך לתמונה ולשעון, ובמסכי הכניסה
   // שעוד אין בהם למי להציג התקדמות
   const show_ = !['duel', 'welcome', 'auth'].includes(screen);
-  $('topbar').hidden = !show_;
+  $('topbar').hidden = !show_; const bn=$('bottom-nav'); if(bn) bn.hidden = !show_ || !account;
   if (!show_) return;
 
   const p = levelProgress(profile.xp);
-  $('chip-level').textContent = `רמה ${p.level}`;
+  $('chip-level').textContent = `רמה ${p.level}`; const ln=$('chip-level-num'); if(ln) ln.textContent=p.level;
   $('chip-bar').style.width = `${Math.round(p.ratio * 100)}%`;
   $('chip-trophies').textContent = `🏆 ${Object.keys(profile.trophies).length}`;
   // יתרות המשחק המדורג מוצגות רק למשתמשים מחוברים — אצל אורחים אין סליקה
@@ -1099,7 +1099,7 @@ function renderTrophies() {
     await auth.logout();
     account = null;
     economyConfig = null;
-    $('topbar').hidden = true;
+    $('topbar').hidden = true; const bn=$('bottom-nav'); if(bn) bn.hidden=true;
     $('room-cards').innerHTML = '';
     $('store-body').innerHTML = ''; $('store-balances').innerHTML = '';
     $('account-row').innerHTML = ''; $('profile-summary').innerHTML = ''; $('trophy-grid').innerHTML = '';
