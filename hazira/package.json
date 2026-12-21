@@ -13,7 +13,7 @@
     "content": "node tools/make-demo-content.js --force",
     "content:mirror": "node tools/make-demo-content.js --mirror",
     "pretest": "node tools/make-demo-content.js",
-    "test": "HTTP_ONLY=1 node --test test/*.test.js",
+    "test": "HTTP_ONLY=1 node --test --test-concurrency=1 test/*.test.js",
     "play": "node tools/tunnel.js"
   },
   "keywords": [

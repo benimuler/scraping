@@ -332,7 +332,8 @@ T('קריסטלים מזוכים פעם אחת; מוצר להסרת פרסומו
     assert.equal(ad.status, 400);
     assert.notEqual((await profileOf(a)).adFree, true);
     assert.ok(!calls.some((c) => c.includes('adfree')));
-    assert.equal((await profileOf(a)).coins, before.coins); // מטבעות לא נגעו
+    assert.equal((await profileOf(a)).coins, before.coins + 1000); // בונוס רכישה ראשונה פעם אחת
+    assert.equal(rs.find((r) => r.body.credited).body.firstPurchaseBonusCoins, 1000);
   } finally { billing._test.reset(); delete process.env.PLAY_PACKAGE_NAME; delete process.env.PLAY_SERVICE_ACCOUNT_JSON; }
 });
 
