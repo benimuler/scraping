@@ -1370,7 +1370,7 @@ for(const category of photos.CATEGORIES) {
     if (!category.items.some(i=>i.image===item.image || !gestureVariant && i.answer===item.answer)) category.items.push(item);
   }
 }
-const { judge, couldMatchProfile, transcriptProfile, prepareItem, findAllRivals } = require('../../server/judge');
+const { judge, couldMatchProfile, transcriptProfile, prepareItem, findAllRivals, prepareCategory } = require('../../server/judge');
 
 const ROOT = path.join(__dirname, '..', '..', 'content');
 const MEDIA = path.join(ROOT, 'media');
@@ -1461,8 +1461,7 @@ function findCollisions(category) {
   const collisions = [];
   // אותה הכנה שהשרת עושה בזמן ריצה, כולל יריבים — אחרת נדווח על התנגשויות
   // שמנוע ההכרעה כבר יודע להבחין ביניהן
-  const rivals = findAllRivals(category.items.map((i) => i.answer));
-  const prepared = category.items.map((i) => prepareItem({ ...i, rivals: rivals.get(i.answer) }));
+  const prepared = prepareCategory(category.items);
   // הפרופיל תלוי בתשובה בלבד, והיא נבדקת מול כל שאר הפריטים — מחשבים פעם אחת
   const profiles = category.items.map((i) => transcriptProfile(i.answer));
   for (let i = 0; i < category.items.length; i++) {
@@ -1470,6 +1469,8 @@ function findCollisions(category) {
       const a = category.items[i];
       const b = category.items[j];
       if (a.answer === b.answer) continue; // אותו פריט בדיוק — רק כפילות
+      const { normalize } = require('../../server/judge');
+      if (normalize(a.answer).replace(/ /g, '') === normalize(b.answer).replace(/ /g, '')) continue; // ציפס/צ׳יפס, טוק טוק/טוקטוק
       // מסנן זול לפני הכרעה מלאה: בקטגוריה של אלף תרגילים זו ההפרש בין דקה
       // לשנייה, והוא חוסם רק זוגות שההכרעה ממילא לא יכולה לקבל
       const canIJ = couldMatchProfile(profiles[i], prepared[j]);

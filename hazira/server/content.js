@@ -2,7 +2,7 @@
 
 const fs = require('fs');
 const path = require('path');
-const { prepareItem, findAllRivals } = require('./judge');
+const { prepareCategory } = require('./judge');
 const { shuffle } = require('./shuffle');
 
 const PACKS_DIR = path.join(__dirname, '..', 'content', 'packs');
@@ -28,13 +28,12 @@ class ContentLibrary {
       if (!pack.id || !Array.isArray(pack.items) || pack.items.length === 0) {
         throw new Error(`חבילת תוכן פגומה: ${file}`);
       }
-      // תשובות שמכילות זו את זו באותה קטגוריה חייבות להיות מובחנות בהכרעה
-      const rivals = findAllRivals(pack.items.map((i) => i.answer));
+      // יריבים מוכלים וחסימת מורפולוגיה מתנגשת מחושבים בהכנת הקטגוריה
       this.categories.set(pack.id, {
         id: pack.id,
         name: pack.name || pack.id,
         hint: pack.hint || null,
-        items: pack.items.map((i) => prepareItem({ ...i, rivals: rivals.get(i.answer) })),
+        items: prepareCategory(pack.items),
       });
     }
     if (this.categories.size === 0) throw new Error('לא נמצאו קטגוריות תוכן');

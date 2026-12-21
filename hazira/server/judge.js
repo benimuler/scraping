@@ -17,7 +17,8 @@
 
 const NIQQUD = /[֑-ׇ]/g;
 const FINALS = { 'ך': 'כ', 'ם': 'מ', 'ן': 'נ', 'ף': 'פ', 'ץ': 'צ' };
-const PUNCT = /[־'"`׳״.,!?;:()\[\]{}\-–—_/\\|*+=~^<>@#$%&]/g;
+const PUNCT = /[־.,!?;:()\[\]{}\-–—_/\\|*+=~^<>@#$%&]/g;
+const GERESH = /['"`׳״’‘“”]/g;
 
 // אותיות שנשמעות כמעט זהה למנוע זיהוי דיבור. כל קבוצה מתכווצת לתו נציג אחד
 // רק בהשוואה ה"רכה", אחרי שההשוואה המדויקת נכשלה.
@@ -42,7 +43,7 @@ const PREFIXES = ['וה', 'שה', 'כש', 'מה', 'לה', 'בה', 'ו', 'ה', '�
 const FILLERS = new Set([
   'אה', 'אהh', 'אמ', 'המ', 'הא', 'נו', 'רגע', 'זה', 'זהו', 'הנה', 'אז', 'כאילו',
   'אני', 'חושב', 'חושבת', 'יודע', 'יודעת', 'נראה', 'לי', 'שזה', 'זאת', 'את',
-  'של', 'עם', 'יש', 'כן', 'לא', 'אולי', 'בטח', 'באמת', 'וואי', 'איזה', 'מה',
+  'של', 'עם', 'יש', 'כן', 'לא', 'אולי', 'בטח', 'באמת', 'וואי', 'איזה', 'מה', 'נכון', 'בדיוק', 'אוקיי', 'טוב',
 ]);
 
 /** נרמול בסיסי: הורדת ניקוד, אותיות סופיות, פיסוק, רווחים כפולים. */
@@ -50,6 +51,7 @@ function normalize(text) {
   if (!text) return '';
   let s = String(text).normalize('NFKC').replace(NIQQUD, '');
   s = s.replace(/[ךםןףץ]/g, (ch) => FINALS[ch]);
+  s = s.replace(GERESH, ''); // ג׳ירפה/צ׳יפס/דנ״א הן מילה אחת, לא שתי מילים
   s = s.replace(PUNCT, ' ');
   s = s.replace(/[‎‏‪-‮]/g, ''); // סימני כיווניות
   return s.replace(/\s+/g, ' ').trim().toLowerCase();
@@ -114,15 +116,136 @@ function similarity(a, b) {
   return 1 - d / max;
 }
 
+
+// צורות חריגות של רבים/זוגי שאי אפשר לגזור בסיומת בלבד. המפתח אחרי נרמול
+// (אותיות סופיות כבר הוחלפו), והערך הוא צורת היחיד הקנונית להשוואה.
+const IRREGULAR = {
+  'נשימ': 'אישה', 'אנשימ': 'איש', 'בתימ': 'בית', 'עצימ': 'עצ',
+  'ימימ': 'יומ', 'שנימ': 'שנה', 'אחימ': 'אח', 'אחיות': 'אחות',
+  'בנימ': 'בן', 'בנות': 'בת', 'אמהות': 'אמא', 'אבות': 'אבא',
+  'ראשימ': 'ראש', 'רגליימ': 'רגל', 'עיניימ': 'עינ', 'אוזניימ': 'אוזנ',
+  'שיניימ': 'שינ', 'ידיימ': 'יד', 'פנימ': 'פנימ', 'מימ': 'מימ',
+  'חיימ': 'חיימ', 'שמיימ': 'שמיימ', 'ירושלימ': 'ירושלימ',
+};
+
+/**
+ * צורה מורפולוגית קנונית: רבים/זוגי/סמיכות מתכווצים ליחיד, כדי ש"כלבים",
+ * "בננות", "מכוניות", "עיניים" ו"תפוחי אדמה" ייפגשו עם התשובה ביחיד.
+ * שמרני במכוון: לא מקלף ה' נקבה כללית (בננה≠בנן, ילדה≠ילד), ומילים כמו
+ * מים/פנים/ירושלים מוגנות בחריגים. התנגשויות בתוך קטגוריה (כפפה מול
+ * כפפות כפריטים נפרדים) נחסמות ב-prepareCategory.
+ */
+function morphWord(word) {
+  if (!word || /[a-z0-9]/.test(word) || NUMBER_WORDS?.has(word)) return word;
+  if (IRREGULAR[word]) return IRREGULAR[word];
+  let w = word;
+  if (w.endsWith('יות') && w.length >= 5) w = `${w.slice(0, -3)}ית`; // מכוניות→מכונית
+  else if (w.endsWith('ות') && w.length >= 5) w = `${w.slice(0, -2)}ה`; // בננות→בננה, ילדות→ילדה
+  else if (w.endsWith('יימ') && w.length >= 4) w = w.slice(0, -3); // עיניים→עין
+  else if (w.endsWith('ימ') && w.length >= 4) w = w.slice(0, -2); // כלבים→כלב, עצים→עצ
+  else if (w.endsWith('י') && w.length >= 4) w = w.slice(0, -1); // תפוחי→תפוח (סמיכות)
+  return IRREGULAR[w] || w;
+}
+
+const NUMBER_WORDS = new Set(['עשרימ', 'שלושימ', 'ארבעימ', 'חמישימ', 'שישימ', 'שבעימ', 'שמונימ', 'תשעימ', 'מאתיימ', 'אלפיימ', 'עשרות', 'מאות', 'אלפימ']);
+function morphVariants(word) {
+  const bare = word.startsWith('וה') ? word.slice(2) : word.startsWith('ה') ? word.slice(1) : word;
+  const out = new Set([morphWord(word), morphWord(bare)]);
+  if (word.endsWith('יות') && word.length >= 5) out.add(`${word.slice(0, -3)}ייה`); // עגבניות→עגבנייה
+  if (word.endsWith('ות') && word.length >= 5) out.add(`${word.slice(0, -2)}ת`);
+  return [...out];
+}
+const morphForm = (tokens) => tokens.map((t) => morphWord(t)).join(' ');
+function morphForms(tokens) {
+  let forms = [''];
+  for (const token of tokens) {
+    const next = [];
+    for (const base of forms) for (const v of morphVariants(token)) next.push(base ? `${base} ${v}` : v);
+    forms = [...new Set(next)].slice(0, 32);
+  }
+  return forms;
+}
+
+/** תעתיק לטיני→עברי גס למנוע דיבור שמחזיר אנגלית למילים שאולות/שמות. */
+function transliterate(word) {
+  if (!/^[a-z]+$/.test(word)) return word;
+  let w = word.replace(/(.)\1+/g, '$1');
+  const digraphs = { sh: 'ש', ch: 'צ', ts: 'צ', tz: 'צ', kh: 'ח', ph: 'פ', th: 'ת', ck: 'ק', qu: 'קו' };
+  let out = '';
+  for (let i = 0; i < w.length; i++) {
+    const two = w.slice(i, i + 2);
+    if (digraphs[two]) { out += digraphs[two]; i++; continue; }
+    const ch = w[i];
+    const last = i === w.length - 1;
+    if ('aeiou'.includes(ch)) {
+      if (i === 0 && (ch === 'a' || ch === 'e')) out += 'א';
+      else if (i === 0 && (ch === 'o' || ch === 'u')) out += 'או';
+      else if (last && ch === 'a') out += 'ה';
+      else if (last && ch === 'e') out += 'ה';
+      else if (ch === 'i') out += 'י';
+      else if (ch === 'o' || ch === 'u') out += 'ו';
+      // a/e פנימיות לרוב אינן נכתבות בעברית: banana→בננה, giraffe→גירפה
+      continue;
+    }
+    out += { b: 'ב', c: 'ק', d: 'ד', f: 'פ', g: 'ג', h: 'ה', j: 'ג', k: 'ק', l: 'ל', m: 'מ', n: 'נ', p: 'פ', q: 'ק', r: 'ר', s: 'ס', t: 'ט', v: 'ב', w: 'ו', x: 'קס', y: 'י', z: 'ז' }[ch] || ch;
+  }
+  return out;
+}
+
+const translitForm = (tokens) => tokens.map(transliterate).join(' ');
+
+// שמות חלופיים נפוצים שהתוכן לא תמיד נושא ככינוי. רק שקילויות בטוחות
+// בהקשר משחק תמונות; אנגליה לא נכנסת לממלכה המאוחדת כי זו לא אותה ישות.
+const SYNONYMS = {
+  'ארצות הברית': ['אמריקה', 'ארהב', 'usa', 'america', 'united states'],
+  'צרפת': ['france'], 'ספרד': ['spain'], 'גרמניה': ['germany'],
+  'איטליה': ['italy'], 'רוסיה': ['russia'], 'סין': ['china'],
+  'יפן': ['japan'], 'הודו': ['india'], 'מצרים': ['egypt'],
+  'ישראל': ['israel'], 'ירושלים': ['jerusalem'],
+  'פיל': ['elephant'], 'כלב': ['dog'], 'חתול': ['cat'],
+  'אריה': ['lion'], 'נמר': ['tiger'], 'סוס': ['horse'],
+  'פרה': ['cow'], 'כבש': ['sheep'], 'עז': ['goat'],
+  'תרנגולת': ['chicken'], 'ברווז': ['duck'], 'דג': ['fish'],
+  'ציפור': ['bird'], 'תפוח': ['apple'], 'תפוז': ['orange'],
+  'לימון': ['lemon'], 'ענבים': ['grapes'], 'תות': ['strawberry'],
+  'מכונית': ['car'], 'אוטובוס': ['bus'], 'רכבת': ['train'],
+  'מטוס': ['plane', 'airplane'], 'אופניים': ['bicycle', 'bike'],
+  'טלפון': ['phone'], 'מחשב': ['computer'], 'טלוויזיה': ['television', 'tv'],
+  'טניס': ['tennis'], 'כדורגל': ['כדור רגל', 'football', 'soccer'], 'כדורסל': ['כדור סל', 'basketball'], 'בננה': ['banana'], 'פיצה': ['pizza'],
+  'גירפה': ['giraffe'], 'ג׳ירפה': ['giraffe'],
+};
+
+// צירופים שבהם מילת הראש לבדה היא תשובה אחרת לגמרי. בלי זה חלון הזנב
+// היה מקבל "כלב ים" כ"כלב" גם כשכלב ים אינו פריט באותה קטגוריה.
+const COMPOUND_RIVALS = [
+  'כלב ים', 'סוס ים', 'אריה ים', 'פיל ים', 'דג זהב', 'בית ספר',
+  'בית חולים', 'בית כנסת', 'גן ילדים', 'גן חיות', 'תחנת רכבת',
+  'כדור רגל', 'טניס שולחן', 'תפוח אדמה',
+];
+
+// שם עצם + תואר: אמירת שם העצם לבדו היא תשובה חלקית סבירה
+const PARTIAL_MODIFIERS = new Set(['נייד', 'חכם', 'אלחוטי', 'סלולרי', 'גדול', 'קטן', 'חדש']);
+
 /**
  * מכין תשובה קבילה לכמה צורות השוואה: מדויקת, בלי אותיות שימוש, ורכה.
  */
-function forms(tokens) {
+function forms(tokens, { morph = true } = {}) {
   // "הכלב" ו-"כלב" חייבים להיפגש, אבל אסור לקלף את ה-כ' של "כלב" עצמו —
   // ולכן כל צד מחזיק גם את הצורה המלאה וגם את המקולפת, ומחפשים חיתוך.
   const exact = tokens.join(' ');
   const bare = tokens.map(stripPrefix).join(' ');
   const plain = new Set([exact, bare].filter(Boolean));
+  if (morph) for (const f of morphForms(tokens)) plain.add(f);
+  // מילה מחוברת מול מופרדת: כדור רגל = כדורגל, בית ספר = ביתספר
+  for (const f of [...plain]) if (f.includes(' ')) plain.add(f.replace(/ /g, ''));
+  // תמלול אנגלי של מילה שאולה/שם: pizza/banana/tel aviv
+  if (tokens.some((t) => /^[a-z]+$/.test(t))) {
+    const tr = translitForm(tokens);
+    plain.add(tr);
+    if (morph) for (const f of morphForms(tr.split(' '))) plain.add(f);
+    if (tr.includes(' ')) plain.add(tr.replace(/ /g, ''));
+  }
+  plain.delete('');
   const soft = new Set([...plain].map((f) => f.split(' ').map(soften).join(' ')));
   return { exact, bare, plain, soft };
 }
@@ -152,9 +275,13 @@ function charProfile(text) {
   return { counts, mask };
 }
 
-function prepareAnswer(raw) {
+function prepareAnswer(raw, { morph = true, partial = true } = {}) {
   const tokens = tokenize(raw);
-  const f = forms(tokens);
+  const f = forms(tokens, { morph });
+  if (partial && tokens.length > 1 && PARTIAL_MODIFIERS.has(tokens[tokens.length - 1])) {
+    const head = tokens.slice(0, -1).join(' ');
+    f.plain.add(head); f.soft.add(head.split(' ').map(soften).join(' '));
+  }
   // מניית האותיות של כל צורה שמשווים מולה — בשירות המסנן הזול שלמטה
   const needs = [...f.plain, ...f.soft].map(charProfile);
   return { raw: String(raw), ...f, words: tokens.length, needs };
@@ -169,14 +296,80 @@ function itemNumber(item) {
 
 /** מכין פריט תוכן פעם אחת, כדי לא לנרמל מחדש בכל צ'אנק של דיבור. */
 function prepareItem(item) {
-  const accepted = [item.answer, ...(item.aliases || [])].filter(Boolean);
+  const synonyms = SYNONYMS[normalize(item.answer)] || SYNONYMS[item.answer] || [];
+  const all = [...new Set([item.answer, ...(item.aliases || []), ...synonyms].filter(Boolean))];
+  // כינוי של אות אחת (א לאלף) מסוכן בקול: "הא" מתקלף ל"א". רק בהקלדה.
+  const single = all.filter((a) => normalize(a).length === 1 && normalize(a) !== normalize(item.answer));
+  const accepted = all.filter((a) => !single.includes(a));
+  item = { ...item, typedAliases: [...new Set([...(item.typedAliases || []), ...single])] };
   return {
     ...item,
     _number: itemNumber(item),
-    _accepted: accepted.map(prepareAnswer),
+    _accepted: accepted.map((a) => prepareAnswer(a, { morph: !item.noMorph && itemNumber(item) === null, partial: !item.noPartial })),
     _maxWords: Math.max(1, ...accepted.map((a) => tokenize(a).length)),
-    _rivals: (item.rivals || []).map(prepareAnswer),
+    _rivals: (item.rivals || []).map((r) => prepareAnswer(r)),
   };
+}
+
+
+/**
+ * מכין קטגוריה שלמה: יריבים מוכלים + חסימת מורפולוגיה כשיחיד ורבים הם
+ * פריטים שונים באותה קטגוריה (כפפה מול כפפות, עין מול עיניים).
+ */
+function prepareCategory(items) {
+  const rivals = findAllRivals(items.map((i) => i.answer));
+  const byMorph = new Map();
+  for (const item of items) {
+    const key = morphForm(tokenize(item.answer));
+    if (!byMorph.has(key)) byMorph.set(key, new Set());
+    byMorph.get(key).add(normalize(item.answer));
+  }
+  const flagged = new Set();
+  const build = () => items.map((item, i) => prepareItem({
+    ...item,
+    rivals: rivals.get(item.answer),
+    noMorph: item.noMorph || flagged.has(i)
+      || byMorph.get(morphForm(tokenize(item.answer))).size > 1,
+    noPartial: item.noPartial || flagged.has(i),
+  }));
+  let prepared = build();
+  // שומר התנגשויות: אם תשובת פריט אחד מתקבלת לפריט אחר באותה קטגוריה
+  // בגלל מורפולוגיה/חלקי/כינוי, מכבים את ההרחבות לשני הפריטים ובונים מחדש.
+  // קטגוריות ענק מספריות מדולגות — שם ההכרעה המספרית ממילא קודמת.
+  if (items.length <= 250) {
+    const profiles = items.map((i) => transcriptProfile(i.answer));
+    // רק זוגות שחולקים טוקן מורפולוגי/מדויק יכולים להתנגש מההרחבות
+    const byToken = new Map();
+    items.forEach((item, i) => {
+      const tokens = new Set();
+      for (const a of [item.answer, ...(item.aliases || [])]) {
+        for (const t of tokenize(a)) { tokens.add(t); tokens.add(morphWord(t)); tokens.add(morphWord(stripPrefix(t))); }
+      }
+      for (const t of tokens) {
+        if (!byToken.has(t)) byToken.set(t, []);
+        byToken.get(t).push(i);
+      }
+    });
+    const pairs = new Set();
+    for (const list of byToken.values()) {
+      for (let x = 0; x < list.length; x++) for (let y = x + 1; y < list.length; y++) {
+        pairs.add(`${list[x]}:${list[y]}`);
+      }
+    }
+    for (const pair of pairs) {
+      const [i, j] = pair.split(':').map(Number);
+      {
+        if (items[i].answer === items[j].answer) continue;
+        const hit = (couldMatchProfile(profiles[i], prepared[j])
+            && judge(items[i].answer, prepared[j]).verdict === 'correct')
+          || (couldMatchProfile(profiles[j], prepared[i])
+            && judge(items[j].answer, prepared[i]).verdict === 'correct');
+        if (hit) { flagged.add(i); flagged.add(j); }
+      }
+    }
+    if (flagged.size) prepared = build();
+  }
+  return prepared;
 }
 
 /**
@@ -331,7 +524,7 @@ const deficit = (need, have) => {
 };
 
 /** האותיות שיש בתמלול. מחושב פעם אחת כשאותו תמלול נבדק מול פריטים רבים. */
-const transcriptProfile = (transcript) => charProfile(normalize(transcript));
+const transcriptProfile = (transcript) => charProfile(translitForm(tokenize(transcript)));
 
 function couldMatchProfile(profile, preparedItem) {
   const item = preparedItem._accepted ? preparedItem : prepareItem(preparedItem);
@@ -385,6 +578,20 @@ function judge(transcript, preparedItem, { typed = false } = {}) {
   const windows = tailWindows(transcript, item._maxWords);
   if (windows.length === 0) return { verdict: 'none', score: 0, matched: null, heard: null };
 
+  // צירוף מוכר שראשו הוא התשובה אבל משמעותו אחרת (כלב ים ≠ כלב)
+  {
+    const clean = tokenize(transcript).filter((t) => !FILLERS.has(t)).join(' ');
+    for (const compound of COMPOUND_RIVALS) {
+      if (containsWord(clean, normalize(compound))
+        && !item._accepted.some((a) => a.exact === normalize(compound))) {
+        const head = normalize(compound).split(' ')[0];
+        if (item._accepted.some((a) => a.exact === head)) {
+          return { verdict: 'none', score: 0, matched: null, heard: compound, rival: compound };
+        }
+      }
+    }
+  }
+
   // אם נאמרה תשובה של פריט אחר בקטגוריה שמכילה את זו — זו לא התשובה הזו
   if (item._rivals?.length) {
     const rivalWords = Math.max(...item._rivals.map((r) => r.words));
@@ -401,7 +608,7 @@ function judge(transcript, preparedItem, { typed = false } = {}) {
   let best = { verdict: 'none', score: 0, matched: null, heard: null };
 
   for (const window of windows) {
-    const heardForms = forms(window.split(' '));
+    const heardForms = forms(window.split(' '), { morph: !item.noMorph });
 
     for (const answer of item._accepted) {
       // 1. התאמה מדויקת אחרי נרמול — עם או בלי אות שימוש בפתח המילה
@@ -453,7 +660,11 @@ module.exports = {
   levenshtein,
   similarity,
   prepareItem,
+  prepareCategory,
   prepareAnswer,
+  morphWord,
+  morphForm,
+  transliterate,
   findRivals,
   findAllRivals,
   forms,

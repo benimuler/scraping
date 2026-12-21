@@ -8,7 +8,7 @@ const item = (answer, aliases = []) => prepareItem({ answer, aliases });
 
 test('נרמול: ניקוד, אותיות סופיות ופיסוק', () => {
   assert.equal(normalize('שָׁלוֹם!'), 'שלומ');
-  assert.equal(normalize('ג׳ירפה,'), 'ג ירפה');
+  assert.equal(normalize('ג׳ירפה,'), 'גירפה');
   assert.equal(normalize('  תפוח   אדמה  '), 'תפוח אדמה');
 });
 
@@ -170,4 +170,52 @@ test('QA: תשובה מוקלדת עם גרש/גרשיים או ספרה/אות 
     const r = judge(typed, prepareItem({ text: 'x', answer, aliases: [] }), { typed: true });
     assert.equal(r.verdict, 'correct', `${answer} -> ${r.verdict}`);
   }
+});
+
+
+test('רבים, זוגי וסמיכות מתקבלים כיחיד ולהפך', () => {
+  const pairs = [
+    ['כלבים', 'כלב'], ['כלב', 'כלבים'], ['תפוחים', 'תפוח'], ['בננות', 'בננה'],
+    ['מכוניות', 'מכונית'], ['ילדים', 'ילד'], ['נשים', 'אישה'], ['אנשים', 'איש'],
+    ['עצים', 'עץ'], ['בתים', 'בית'], ['ימים', 'יום'], ['אבטיחים', 'אבטיח'],
+    ['מלפפונים', 'מלפפון'], ['עגבניות', 'עגבנייה'], ['חתולים', 'חתול'],
+    ['הכלבים', 'כלב'], ['עיניים', 'עין'], ['רגליים', 'רגל'], ['אוזניים', 'אוזן'],
+    ['תפוחי אדמה', 'תפוח אדמה'], ['קטנים', 'קטן'], ['כדור רגל', 'כדורגל'], ['ביתספר', 'בית ספר'],
+  ];
+  for (const [said, answer] of pairs) {
+    assert.equal(judge(said, item(answer)).verdict, 'correct', `${said} → ${answer}`);
+  }
+});
+
+test('גרש אינו מפצל מילה ותמלול אנגלי של מילה שאולה מתקבל', () => {
+  for (const [said, answer] of [
+    ['ג׳ירפה', 'גירפה'], ['גירפה', 'ג׳ירפה'], ['צ׳יפס', 'ציפס'],
+    ['pizza', 'פיצה'], ['banana', 'בננה'], ['giraffe', 'גירפה'],
+    ['tel aviv', 'תל אביב'], ['france', 'צרפת'], ['usa', 'ארצות הברית'],
+    ['ארה״ב', 'ארצות הברית'], ['אמריקה', 'ארצות הברית'],
+    ['טלפון', 'טלפון נייד'],
+  ]) assert.equal(judge(said, item(answer)).verdict, 'correct', `${said} → ${answer}`);
+});
+
+test('צירוף דומה אך שגוי ומספר דומה נדחים', () => {
+  for (const [said, answer] of [
+    ['כלב ים', 'כלב'], ['סוס ים', 'סוס'], ['בית ספר', 'בית'],
+    ['כדורסל', 'כדורגל'], ['אוסטריה', 'אוסטרליה'], ['ניגריה', 'ניז׳ר'],
+    ['פרס', 'פרסה'], ['דגל', 'דג'], ['ספר', 'ספרד'], ['אש', 'אישה'],
+    ['ילד', 'ילדה'], ['איש', 'אישה'], ['עשר', 'עשרים'], ['שלוש', 'שלושים'],
+    ['תפוח', 'תפוח אדמה'], ['אדמה', 'תפוח אדמה'], ['מים', 'מ'],
+  ]) assert.notEqual(judge(said, item(answer)).verdict, 'correct', `${said} → ${answer}`);
+});
+
+test('יחיד ורבים כפריטים נפרדים באותה קטגוריה אינם מתמזגים', () => {
+  const { prepareCategory } = require('../server/judge');
+  const cat = prepareCategory([
+    { answer: 'כפפה', aliases: [] }, { answer: 'כפפות', aliases: [] },
+    { answer: 'כלב', aliases: [] },
+  ]);
+  assert.notEqual(judge('כפפה', cat[1]).verdict, 'correct');
+  assert.notEqual(judge('כפפות', cat[0]).verdict, 'correct');
+  assert.equal(judge('כפפה', cat[0]).verdict, 'correct');
+  assert.equal(judge('כפפות', cat[1]).verdict, 'correct');
+  assert.equal(judge('כלבים', cat[2]).verdict, 'correct');
 });

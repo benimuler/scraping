@@ -59,7 +59,7 @@ let micWanted = (() => { try { return localStorage.getItem(MIC_KEY) === '1'; } c
 function rememberMic() { try { localStorage.setItem(MIC_KEY, micWanted ? '1' : '0'); } catch { /* אחסון חסום */ } }
 
 const listener = createListener({
-  onTranscript: (text, isFinal) => net?.send({ t: 'speech', transcript: text, isFinal }),
+  onTranscript: (text, isFinal, alternatives = []) => net?.send({ t: 'speech', transcript: text, isFinal, alternatives }),
   onState: (s) => {
     if (s === 'listening') { micOn = true; }
     if (s === 'idle') { micOn = false; }

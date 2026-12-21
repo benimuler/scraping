@@ -635,7 +635,8 @@ const ACTIONS = {
   surrender: (room, ws) => room.game.surrender(ws.playerId),
   leave: (room, ws) => room.game.leave(ws.playerId),
   answer: (room, ws, msg) => room.game.submitText(ws.playerId, msg.text || ''),
-  speech: (room, ws, msg) => room.game.speech(ws.playerId, msg.transcript || '', !!msg.isFinal),
+  speech: (room, ws, msg) => room.game.speech(ws.playerId, msg.transcript || '', !!msg.isFinal, false,
+    Array.isArray(msg.alternatives) ? msg.alternatives.slice(0, 4).map((a) => String(a).slice(0, 300)) : []),
 };
 const PLAYER_ONLY = new Set(['resume', 'challenge', 'pass', 'decide', 'answer', 'speech', 'rematch', 'newmatch', 'surrender', 'leave']);
 

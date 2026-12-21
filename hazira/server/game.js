@@ -571,7 +571,7 @@ class Game {
    * תמלול חי מהטלפון. רק השחקן שהשליטה אצלו נשמע.
    * @returns {{verdict:string}|null}
    */
-  speech(playerId, transcript, isFinal = false, typed = false) {
+  speech(playerId, transcript, isFinal = false, typed = false, alternatives = []) {
     const duel = this.duel;
     if (this.phase !== PHASES.DUEL || !duel) return null;
     if (playerId !== duel.activeId) return null;
@@ -581,7 +581,15 @@ class Game {
       ? `${duel.transcripts[playerId]} ${transcript}`.trim().slice(-300)
       : transcript;
 
-    const result = judge(duel.transcripts[playerId], duel.item, { typed });
+    let result = judge(duel.transcripts[playerId], duel.item, { typed });
+    // חלופות תמלול מהדפדפן: התשובה הנכונה לעיתים אינה החלופה הראשונה
+    if (result.verdict !== 'correct' && !typed && alternatives.length) {
+      for (const alt of alternatives) {
+        const altResult = judge(alt, duel.item, { typed });
+        if (altResult.verdict === 'correct') { result = altResult; break; }
+        if (altResult.score > result.score) result = altResult;
+      }
+    }
     duel.live = { verdict: result.verdict, heard: result.heard, score: result.score };
 
     if (result.verdict === 'correct') {

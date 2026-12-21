@@ -33,7 +33,7 @@ export function createListener({ lang = 'he-IL', onTranscript, onState, throttle
   recognition.lang = lang;
   recognition.continuous = true;
   recognition.interimResults = true;
-  recognition.maxAlternatives = 1;
+  recognition.maxAlternatives = 5; // התשובה הנכונה לעיתים בחלופה 2-3
 
   let wantListening = false;
   let listening = false;
@@ -41,6 +41,7 @@ export function createListener({ lang = 'he-IL', onTranscript, onState, throttle
   let lastSentAt = 0;
   let lastSent = '';
   let pending = null;
+  let pendingAlternatives = [];
 
   const collect = (results) => {
     let text = '';
@@ -48,11 +49,25 @@ export function createListener({ lang = 'he-IL', onTranscript, onState, throttle
     return text.trim();
   };
 
-  const emit = (text, isFinal) => {
+  // חלופות לקטע האחרון: אותו משפט כשהקטע האחרון מוחלף בחלופה אחרת
+  const collectAlternatives = (results) => {
+    const last = results[results.length - 1];
+    if (!last || last.length < 2) return [];
+    let prefix = '';
+    for (let i = 0; i < results.length - 1; i++) prefix += ` ${results[i][0].transcript}`;
+    const alts = [];
+    for (let i = 1; i < last.length && alts.length < 4; i++) {
+      const text = `${prefix} ${last[i].transcript}`.trim();
+      if (text) alts.push(text);
+    }
+    return alts;
+  };
+
+  const emit = (text, isFinal, alternatives = []) => {
     if (!text) return;
     if (text === lastSent && !isFinal) return;
     lastSent = text;
-    onTranscript?.(text, isFinal);
+    onTranscript?.(text, isFinal, alternatives);
   };
 
   recognition.onresult = (event) => {
@@ -63,7 +78,7 @@ export function createListener({ lang = 'he-IL', onTranscript, onState, throttle
       clearTimeout(pending);
       pending = null;
       lastSentAt = Date.now();
-      emit(collect(results), true);
+      emit(collect(results), true, collectAlternatives(results));
       return;
     }
 
@@ -71,12 +86,14 @@ export function createListener({ lang = 'he-IL', onTranscript, onState, throttle
     const since = Date.now() - lastSentAt;
     if (since >= throttleMs) {
       lastSentAt = Date.now();
-      emit(collect(results), false);
+      emit(collect(results), false, collectAlternatives(results));
     } else if (!pending) {
+      pendingAlternatives = collectAlternatives(results);
+      const pendingText = collect(results);
       pending = setTimeout(() => {
         pending = null;
         lastSentAt = Date.now();
-        emit(collect(results), false);
+        emit(pendingText, false, pendingAlternatives);
       }, throttleMs - since);
     }
   };
