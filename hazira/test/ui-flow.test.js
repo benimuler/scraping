@@ -49,3 +49,18 @@ test('friend screen, referral landing, best value, daily rewards',()=>{
   assert.match(js,/הזמין\/ה אותך לדו קרב תמונות/);
   assert.match(js,/הכי משתלם/); assert.match(js,/dailyRewards/);
 });
+test('purchase click initializes Play billing and never fails silently',()=>{
+  assert.match(js,/async function ensureDigitalGoods/);
+  assert.match(js,/const service = await ensureDigitalGoods\(\)/);
+  assert.match(js,/itemUnavailable/);
+  assert.match(js,/purchaseErrorText\(err\)/);
+  assert.doesNotMatch(js,/if \(!btn \|\| !digitalGoods/);
+});
+test('small phones fit without side clipping',()=>{
+  assert.match(css,/overflow-x:clip/);
+  assert.match(css,/safe-area-inset-left/);
+  assert.match(css,/\.store-grid,\.trophy-grid\{grid-template-columns:repeat\(2,minmax\(0,1fr\)\)\}/);
+  assert.match(css,/@media \(max-width:400px\)/);
+  assert.match(css,/@media \(max-width:340px\)/);
+  assert.match(css,/@media \(max-height:620px\)/);
+});

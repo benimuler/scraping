@@ -195,3 +195,72 @@ label{font-weight:700;color:#e6defc}
 .btn:active:not(:disabled),.bottom-nav button:active,.chip:active{transform:scale(.97)}
 .bottom-nav button:focus-visible,.btn:focus-visible,.chip:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid #ffd23f;outline-offset:2px}
 @media (max-width:380px){.wa-card{width:76px;height:76px;font-size:36px}.sound-label{font-size:13px}}
+
+/* ===== Small phones: 320-375px, safe-area, no side clipping ===== */
+html,body{width:100%;max-width:100%;overflow-x:clip}
+body{padding-inline:env(safe-area-inset-left,0px) env(safe-area-inset-right,0px)}
+img,svg,video,canvas{max-width:100%}
+.phone,.screen,.card,.store-grid,.room-cards,.trophy-grid,.profile-summary,.history-list,.board-list{width:100%;min-width:0}
+.phone{padding-inline:max(12px,env(safe-area-inset-left,0px)) max(12px,env(safe-area-inset-right,0px))}
+.screen.overlay{width:100%;left:0;right:0;padding-inline:max(12px,env(safe-area-inset-left,0px)) max(12px,env(safe-area-inset-right,0px))}
+.store-grid,.trophy-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+.profile-summary{grid-template-columns:repeat(3,minmax(0,1fr))}
+.bottom-nav{grid-template-columns:repeat(5,minmax(0,1fr));padding-inline:max(8px,env(safe-area-inset-left,0px)) max(8px,env(safe-area-inset-right,0px))}
+.duel-bar{grid-template-columns:minmax(0,1fr) auto minmax(0,1fr)}
+.controls{grid-template-columns:minmax(0,2fr) minmax(0,1fr)}
+.typed{grid-template-columns:minmax(0,1fr) auto}
+.history-row{grid-template-columns:auto minmax(0,1fr) auto}
+.board-row{grid-template-columns:2.2rem minmax(0,1fr) auto}
+.store-item,.trophy-card,.profile-summary div,.room-card,.side-clock,.history-row,.board-row{min-width:0}
+.store-item .price{max-width:100%;white-space:nowrap}
+.topbar{min-width:0}.wallet{min-width:0}.chip.econ{min-width:0}
+.overlay-head{min-width:0}.overlay-head h2{min-width:0;overflow-wrap:anywhere}
+.toast{inset-inline:max(12px,env(safe-area-inset-left,0px)) max(12px,env(safe-area-inset-right,0px));max-width:calc(100vw - 24px)}
+.sound-toggle{left:max(10px,env(safe-area-inset-left,0px))}
+@media (max-width:400px){
+  .phone{padding-top:10px}
+  .screen{gap:10px}
+  .logo,#s-welcome .logo,#s-loading .logo{font-size:2rem}
+  .welcome-title{font-size:1.45rem}
+  .welcome-art{gap:8px}.wa-card{width:68px;height:68px;font-size:32px}
+  .topbar{gap:6px;padding:6px}
+  .lvl-badge{width:36px;height:36px;font-size:1rem;border-radius:11px}
+  .wallet{gap:4px}.chip.econ{gap:2px;padding:5px 6px;font-size:.82rem;min-height:40px}
+  .chip.econ .ic{width:16px;height:16px}.chip.econ .plus{display:none}
+  .room-card .body{padding:10px 12px 12px}.room-card .art{height:52px}
+  .room-card .rc-head b{font-size:1.12rem}
+  .store-grid{gap:8px}.store-item{padding:14px 6px 12px;min-height:132px}
+  .store-item .amt{font-size:1.35rem}.store-item .ico .ic{width:42px;height:42px}
+  .store-item .price{padding:5px 10px;font-size:.92rem}
+  .best-value{font-size:.66rem;padding:2px 7px}
+  .bottom-nav button{font-size:.7rem;min-height:52px;padding-inline:1px}
+  .bottom-nav .nav-ic{font-size:1.18rem}
+  .invite .code{font-size:2.4rem;letter-spacing:.08em}
+  .duel-bar{gap:6px}.side-clock{padding:8px 6px}.side-clock .clock{font-size:1.45rem}
+  .cat-chip{padding:7px 9px;font-size:.78rem;max-width:34vw;overflow-wrap:anywhere}
+  .controls .btn{padding-inline:6px;font-size:.95rem}
+  .profile-summary{gap:6px}.profile-summary div{padding:8px 4px}
+  .trophy-grid{gap:8px}.trophy-card{padding:14px 6px}
+  .board-row,.history-row{padding:12px 10px;gap:8px}
+  .daily-day{font-size:.72rem;padding-inline:1px}
+  .queue-stats{flex-wrap:wrap}.queue-stats span{padding:10px 12px}
+  .settlement{padding:12px 10px;font-size:1.1rem}
+}
+@media (max-width:340px){
+  .phone{padding-inline:max(8px,env(safe-area-inset-left,0px)) max(8px,env(safe-area-inset-right,0px))}
+  .screen.overlay{padding-inline:max(8px,env(safe-area-inset-left,0px)) max(8px,env(safe-area-inset-right,0px))}
+  .chip.econ small{display:none}
+  .store-item .amt{font-size:1.2rem}
+  .overlay-head h2{font-size:1.25rem}
+  .btn.back{padding-inline:8px}
+}
+@media (max-height:620px){
+  .phone{padding-top:8px}
+  .screen{gap:9px}
+  .logo,#s-welcome .logo,#s-loading .logo{font-size:1.8rem}
+  .welcome-art{margin:8px 0 2px}.wa-card{width:60px;height:60px;font-size:28px}
+  .welcome-tag{font-size:16px;margin-bottom:8px}
+  .item{aspect-ratio:16/10}
+  .controls .btn{min-height:54px}
+  .room-card .art{height:44px}
+}

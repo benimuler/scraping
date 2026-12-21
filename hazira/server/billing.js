@@ -84,7 +84,7 @@ async function verify(productId, purchaseToken, { reportState = false } = {}) {
   if (!PACKS[productId]) return { ok: false, reason: 'unknown-product' };
   let p;
   try { p = await play(`/purchases/products/${encodeURIComponent(productId)}/tokens/${encodeURIComponent(purchaseToken)}`); }
-  catch (err) { return { ok: false, reason: err.status === 404 || err.status === 400 ? 'invalid-token' : 'play-error' }; }
+  catch (err) { console.error('Play purchase verify failed', { productId, status: err.status || 0 }); return { ok: false, reason: err.status === 404 || err.status === 400 ? 'invalid-token' : 'play-error', status: err.status || 0 }; }
   if (p.purchaseState !== 0) {
     const reason = reportState && p.purchaseState === 1 ? 'canceled'
       : reportState && p.purchaseState === 2 ? 'pending' : 'not-purchased';

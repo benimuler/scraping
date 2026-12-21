@@ -1,6 +1,6 @@
 // Retry only receipts delivered to this game account by its own payment dialog.
 // Play's device-wide list does not identify the signed-in game account.
-export function createPurchaseRecovery({ storage, post, onResult, isCurrent }) {
+export function createPurchaseRecovery({ storage, post, onResult, onError, isCurrent }) {
   const memory = new Map();
   const inFlight = new Map();
   const prefix = 'hazira:play-receipt:';
@@ -51,6 +51,7 @@ export function createPurchaseRecovery({ storage, post, onResult, isCurrent }) {
       let result;
       try { result = await post(context, receipt); } catch { return 'retry'; }
       const { ok, status, body } = result;
+      if (!ok && isCurrent(context)) onError?.({ status, reason: body?.reason || '', error: body?.error || '' });
       if (!body || typeof body !== 'object') return 'retry';
       if (ok) {
         if (body.consumed === true) forget(key);

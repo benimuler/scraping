@@ -219,7 +219,23 @@ async function loadRankedRooms() {
 // מופיע רק באפליקציית ה-TWA שהותקנה מהחנות, וכשהשרת מוגדר לרכישות.
 // המחיר המוצג הוא תמיד זה ש-Google מחזירה, לא מספר שלנו.
 let digitalGoods = null;
+let digitalGoodsError = '';
 let checkoutOpen = false;
+async function ensureDigitalGoods() {
+  if (digitalGoods) return digitalGoods;
+  if (!('getDigitalGoodsService' in window)) throw Object.assign(new Error('unsupported context'), { name: 'NotSupportedError' });
+  digitalGoods = await window.getDigitalGoodsService('https://play.google.com/billing');
+  if (!digitalGoods) throw Object.assign(new Error('unsupported context'), { name: 'NotSupportedError' });
+  digitalGoodsError = '';
+  return digitalGoods;
+}
+function purchaseErrorText(err) {
+  const msg = `${err?.name || ''} ${err?.message || ''}`;
+  if (/itemUnavailable/i.test(msg)) return 'החבילה לא זמינה לחשבון Google או למדינה של הטלפון הזה';
+  if (/itemAlreadyOwned/i.test(msg)) return 'החבילה כבר בבעלות החשבון ועדיין לא נצרכה';
+  if (/clientAppUnavailable|unsupported|NotSupported/i.test(msg)) return 'הרכישה זמינה רק באפליקציה שהותקנה מ־Google Play, לא בדפדפן או בקובץ שהותקן ידנית';
+  return `הרכישה נכשלה (${err?.name || 'שגיאה'}${err?.message ? `: ${err.message}` : ''})`;
+}
 const purchaseContext = () => {
   const token = auth.getToken();
   return account && token ? { id: account.id, token } : null;
@@ -236,6 +252,10 @@ const purchases = createPurchaseRecovery({
       signal: AbortSignal.timeout(10000),
     });
     return { ok: res.ok, status: res.status, body: await res.json() };
+  },
+  onError({ status, reason }) {
+    const texts = { pending:'התשלום ב־Google Play עדיין ממתין לאישור, הקריסטלים יתווספו אחרי האישור', canceled:'הרכישה בוטלה ב־Google Play', 'invalid-token':'Google Play לא אישרה את הרכישה הזו', 'already-consumed':'הרכישה כבר נוצלה', refunded:'הרכישה הוחזרה ולא ניתן לזכות אותה', 'play-error':'שרת Google Play לא ענה, ננסה שוב אוטומטית' };
+    toast(texts[reason] || (status===409 ? 'הרכישה שייכת לחשבון משחק אחר' : 'לא ניתן לאמת את הרכישה כרגע'));
   },
   onResult(out) {
     profile = { ...profile, coins: out.coins, gems: out.gems, energy: out.energy, energyNextInMs: out.energyNextInMs };
@@ -259,7 +279,7 @@ async function renderBuyCoins() {
   const ctx = purchaseContext();
   if (!ctx || !cfg?.enabled || !cfg.packs.length || !('getDigitalGoodsService' in window)) { box.hidden = true; return; }
   try {
-    digitalGoods = digitalGoods || await window.getDigitalGoodsService('https://play.google.com/billing');
+    await ensureDigitalGoods();
     const details = await digitalGoods.getDetails(cfg.packs.map((p) => p.id));
     if (!isCurrentPurchaseAccount(ctx)) { box.hidden = true; return; }
     box.innerHTML = details.map((d) => {
@@ -269,17 +289,22 @@ async function renderBuyCoins() {
       return `<button type="button" class="btn ghost block" data-pack="${esc(d.itemId)}" ${checkoutOpen || purchases.pending(ctx.id, d.itemId) ? 'disabled' : ''}>${what} · ${esc(price)}</button>`;
     }).join('');
     box.hidden = !details.length;
-  } catch { box.hidden = true; }
+  } catch (err) { digitalGoodsError = purchaseErrorText(err); box.hidden = true; }
 }
 
 document.addEventListener('click', async (e) => {
   const btn = e.target.closest('[data-pack]');
   const ctx = purchaseContext();
-  if (!btn || !digitalGoods || !ctx || checkoutOpen || purchases.pending(ctx.id, btn.dataset.pack)) return;
+  if (!btn || checkoutOpen) return;
+  if (!ctx) { toast('צריך להתחבר לחשבון כדי לרכוש'); return; }
+  if (purchases.pending(ctx.id, btn.dataset.pack)) { toast('יש רכישה קודמת שעדיין בבדיקה'); return; }
   checkoutOpen = true;
   btn.disabled = true;
   let response;
   try {
+    const service = await ensureDigitalGoods();
+    const details = await service.getDetails([btn.dataset.pack]);
+    if (!details.length) throw new Error('itemUnavailable');
     const request = new PaymentRequest(
       [{ supportedMethods: 'https://play.google.com/billing', data: { sku: btn.dataset.pack } }],
       { total: { label: 'Total', amount: { currency: 'USD', value: '0' } } },
@@ -292,10 +317,10 @@ document.addEventListener('click', async (e) => {
     const status = await purchases.submit(ctx, receipt);
     await response.complete(status === 'complete' ? 'success' : status === 'rejected' ? 'fail' : 'unknown').catch(() => {});
     if (status === 'retry' && isCurrentPurchaseAccount(ctx)) toast('הרכישה עדיין בבדיקה. ננסה שוב אוטומטית בחשבון הזה.');
-    if (status === 'rejected' && isCurrentPurchaseAccount(ctx)) toast('לא ניתן להשלים את הרכישה');
+    if (status === 'rejected' && isCurrentPurchaseAccount(ctx)) /* onError already showed the exact reason */;
   } catch (err) {
     if (response) await response.complete('unknown').catch(() => {});
-    if (isCurrentPurchaseAccount(ctx) && (response || err?.name !== 'AbortError')) toast('לא ניתן לאמת את הרכישה כרגע');
+    if (isCurrentPurchaseAccount(ctx) && (response || err?.name !== 'AbortError')) toast(purchaseErrorText(err));
   } finally {
     checkoutOpen = false;
     renderRankedRooms();
@@ -986,13 +1011,13 @@ const itemIcon = (k) => ({ energy: ICON.bolt, coins: ICON.coin, tickets: ICON.ti
 const curIcon = (c) => ({ gems: ICON.gem, coins: ICON.coin })[c];
 async function refreshCrystalPrices(packs) {
   try {
-    digitalGoods = digitalGoods || await window.getDigitalGoodsService('https://play.google.com/billing');
+    await ensureDigitalGoods();
     const details = await digitalGoods.getDetails(packs.map((p) => p.id));
     for (const d of details) {
       const el = document.querySelector(`[data-pack-price="${d.itemId}"]`);
       if (el) el.textContent = new Intl.NumberFormat('he-IL', { style:'currency', currency:d.price.currency }).format(d.price.value);
     }
-  } catch { /* המחירים המוצגים נשארים, הרכישה תאומת ב-Play */ }
+  } catch (err) { digitalGoodsError = purchaseErrorText(err); const note=document.querySelector('.store-note'); if(note) note.textContent=digitalGoodsError; }
 }
 function renderStore() {
   const cfg = economyConfig;
