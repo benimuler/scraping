@@ -713,7 +713,7 @@ let googleReady = false;
 async function setupGoogle() {
   if (googleReady) return;
   const st = await auth.authStatus();
-  if (!st.googleClientId) return;
+  if (!st.googleClientId) { $('g-unavailable').hidden = false; return; }
   try {
     await new Promise((resolve, reject) => {
       const sc = document.createElement('script');

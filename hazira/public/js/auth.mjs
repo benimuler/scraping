@@ -59,7 +59,7 @@ export async function register({ username, password, displayName, email, referra
 
 /** מחיקת החשבון של המשתמש המחובר, כולל ההיסטוריה והפרופיל. */
 export async function deleteAccount() {
-  return call('/api/me', { method: 'DELETE' });
+  return call('/api/me', { method: 'DELETE', body: { confirm: 'DELETE' } });
 }
 
 export async function login({ username, password }) {

@@ -63,6 +63,7 @@ async function accessToken() {
     method: 'POST',
     headers: { 'content-type': 'application/x-www-form-urlencoded' },
     body: new URLSearchParams({ grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer', assertion: `${unsigned}.${sig}` }),
+    signal: AbortSignal.timeout(8000),
   });
   if (!res.ok) throw new Error(`play-auth-${res.status}`);
   const out = await res.json();
@@ -72,7 +73,7 @@ async function accessToken() {
 
 async function play(path, method = 'GET') {
   const res = await fetchImpl(`${API}/${encodeURIComponent(packageName())}${path}`, {
-    method, headers: { authorization: `Bearer ${await accessToken()}` },
+    method, headers: { authorization: `Bearer ${await accessToken()}` }, signal: AbortSignal.timeout(8000),
   });
   if (!res.ok) throw Object.assign(new Error(`play-${res.status}`), { status: res.status });
   return method === 'GET' ? res.json() : null;

@@ -121,8 +121,8 @@ test('מאחורי מנהרה הקישור נגזר מהבקשה, בלי להג�
 
 test('רשימת פרוקסי ב-x-forwarded-proto — נלקח הראשון', () => {
   withInterfaces({ en0: iface('192.168.1.24') }, ({ publicBase }) => {
-    const req = { headers: { host: 'example.com', 'x-forwarded-proto': 'https, http' } };
-    assert.equal(publicBase(req), 'https://example.com');
+    const req = { headers: { host: 'hazira-c3uh.onrender.com', 'x-forwarded-proto': 'https, http' } };
+    assert.equal(publicBase(req), 'https://hazira-c3uh.onrender.com');
   });
 });
 
@@ -149,13 +149,17 @@ test('PUBLIC_URL גובר גם על כותרות הבקשה', () => {
 test('על שרת מתארח, בקשה בלי Host נופלת לכתובת הפלטפורמה ולא לכתובת פנימית', () => {
   withInterfaces({ eth0: iface('10.197.100.240') }, ({ publicBase }) => {
     process.env.RENDER_EXTERNAL_URL = 'https://hazira-c3uh.onrender.com';
+    process.env.ALLOWED_HOSTS = 'hazira.example';
     try {
       assert.equal(publicBase(), 'https://hazira-c3uh.onrender.com');
-      // בקשה אמיתית דרך הפרוקסי עדיין גוברת — כך דומיין מותאם עובד
+      // דומיין מותאם עובד כשהוא ברשימת ההיתר; Host זר לא מייצר קישור
       const req = { headers: { host: 'hazira.example', 'x-forwarded-proto': 'https' } };
       assert.equal(publicBase(req), 'https://hazira.example');
+      const evil = { headers: { host: 'evil.example', 'x-forwarded-proto': 'https' } };
+      assert.equal(publicBase(evil), 'https://hazira-c3uh.onrender.com');
     } finally {
       delete process.env.RENDER_EXTERNAL_URL;
+      delete process.env.ALLOWED_HOSTS;
     }
   });
 });

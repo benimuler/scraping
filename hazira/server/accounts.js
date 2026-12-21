@@ -109,14 +109,20 @@ async function register({ username, password, displayName, email }, starterProfi
 
   const id = crypto.randomUUID();
   const shown = String(displayName || name).slice(0, 24);
-  await db.query(
-    `WITH created AS (
-       INSERT INTO users (id, username, display_name, password_hash, email) VALUES ($1, $2, $3, $4, $5)
-       RETURNING id
-     )
-     INSERT INTO profiles (user_id, data) SELECT id, $6::jsonb FROM created WHERE $6::jsonb IS NOT NULL`,
-    [id, name, shown, await hashPassword(password), mail, starterProfile?.(shown) ?? null],
-  );
+  try {
+    await db.query(
+      `WITH created AS (
+         INSERT INTO users (id, username, display_name, password_hash, email) VALUES ($1, $2, $3, $4, $5)
+         RETURNING id
+       )
+       INSERT INTO profiles (user_id, data) SELECT id, $6::jsonb FROM created WHERE $6::jsonb IS NOT NULL`,
+      [id, name, shown, await hashPassword(password), mail, starterProfile?.(shown) ?? null],
+    );
+  } catch (err) {
+    // מירוץ בין שתי הרשמות לאותו שם/מייל: האינדקס הייחודי מכריע, לא שגיאת 500
+    if (err.code === '23505') throw Object.assign(new Error('שם המשתמש או המייל כבר תפוסים'), { status: 409 });
+    throw err;
+  }
   return { id, username: name, displayName: shown };
 }
 
@@ -169,41 +175,67 @@ async function loginWithGoogle({ sub, email, name }, starterProfile = null) {
   }
   const id = crypto.randomUUID();
   const shown = String(name || base).slice(0, 24);
-  await db.query(
-    `WITH created AS (
-       INSERT INTO users (id, username, display_name, password_hash, email, google_sub)
-       VALUES ($1, $2, $3, NULL, $4, $5) RETURNING id
-     )
-     INSERT INTO profiles (user_id, data) SELECT id, $6::jsonb FROM created WHERE $6::jsonb IS NOT NULL`,
-    [id, username, shown, mail || null, sub, starterProfile?.(shown) ?? null],
-  );
+  try {
+    await db.query(
+      `WITH created AS (
+         INSERT INTO users (id, username, display_name, password_hash, email, google_sub)
+         VALUES ($1, $2, $3, NULL, $4, $5) RETURNING id
+       )
+       INSERT INTO profiles (user_id, data) SELECT id, $6::jsonb FROM created WHERE $6::jsonb IS NOT NULL`,
+      [id, username, shown, mail || null, sub, starterProfile?.(shown) ?? null],
+    );
+  } catch (err) {
+    if (err.code !== '23505') throw err;
+    // כניסה כפולה במקביל יצרה את החשבון קודם: נכנסים אליו
+    const again = await db.query('SELECT id, username, display_name FROM users WHERE google_sub = $1', [sub]);
+    if (again.rowCount) return { user: userOut(again.rows[0]), created: false };
+    throw Object.assign(new Error('שם המשתמש או המייל כבר תפוסים'), { status: 409 });
+  }
   return { user: { id, username, displayName: shown }, created: true };
 }
 
 // ---------------------------------------------------------------- מושבים
 
+/** במסד נשמר רק גיבוב הטוקן: דליפת מסד לא נותנת מושבים חיים. */
+const sessionHash = (token) => crypto.createHash('sha256').update(String(token)).digest('hex');
+const MAX_SESSIONS = 10;
+
 async function createSession(userId) {
   const token = crypto.randomBytes(32).toString('base64url');
-  await db.query('INSERT INTO sessions (token, user_id) VALUES ($1, $2)', [token, userId]);
+  await db.query('INSERT INTO sessions (token, user_id) VALUES ($1, $2)', [sessionHash(token), userId]);
+  // תקרה למושבים פעילים: הישנים ביותר נסגרים, כדי שטוקן שנשכח לא יחיה לנצח
+  await db.query(
+    `DELETE FROM sessions WHERE user_id = $1 AND token NOT IN (
+       SELECT token FROM sessions WHERE user_id = $1 ORDER BY last_seen DESC LIMIT $2)`,
+    [userId, MAX_SESSIONS],
+  ).catch(() => {});
   return token;
 }
 
 async function userForToken(token) {
-  if (!token) return null;
+  if (!token || typeof token !== 'string' || token.length > 256) return null;
+  const hashed = sessionHash(token);
   const found = await db.query(
-    `SELECT u.id, u.username, u.display_name
+    `SELECT u.id, u.username, u.display_name, s.token AS stored
        FROM sessions s JOIN users u ON u.id = s.user_id
-      WHERE s.token = $1 AND s.last_seen > now() - interval '${SESSION_DAYS} days'`,
-    [token],
+      WHERE s.token IN ($1, $2)
+        AND s.last_seen > now() - interval '${SESSION_DAYS} days'
+        AND s.created_at > now() - interval '${SESSION_DAYS * 2} days'`,
+    [hashed, token],
   );
   const row = found.rows[0];
   if (!row) return null;
-  db.query('UPDATE sessions SET last_seen = now() WHERE token = $1', [token]).catch(() => {});
+  if (row.stored === token && token !== hashed) {
+    // מושב ותיק מטרם הגיבוב: משדרגים במקום בלי לנתק את המשתמש
+    db.query('UPDATE sessions SET token = $1, last_seen = now() WHERE token = $2', [hashed, token]).catch(() => {});
+  } else {
+    db.query('UPDATE sessions SET last_seen = now() WHERE token = $1', [hashed]).catch(() => {});
+  }
   return { id: row.id, username: row.username, displayName: row.display_name };
 }
 
 async function endSession(token) {
-  if (token) await db.query('DELETE FROM sessions WHERE token = $1', [token]);
+  if (token) await db.query('DELETE FROM sessions WHERE token IN ($1, $2)', [sessionHash(token), String(token)]);
 }
 
 // --------------------------------------------------------- פרופיל והיסטוריה

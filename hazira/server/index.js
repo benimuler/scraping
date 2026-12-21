@@ -19,6 +19,8 @@ const economy = require('./economy');
 const billing = require('./billing');
 const referrals = require('./referrals');
 const features = require('./features');
+const { verifyGoogleIdToken } = require('./google-auth');
+const { createLimiter, ipOf, ipAndId } = require('./rate-limit');
 
 // לוגיקת הניסיון והגביעים משותפת לשרת ולטלפון.
 let progression = null;
@@ -43,7 +45,51 @@ const matchmaker = new Matchmaker(rooms);
 matchmaker.onRoomCreated = (room) => attachEconomyHooks(room);
 
 const app = express();
-app.use(express.json());
+app.disable('x-powered-by');
+// מאחורי הפרוקסי של Render הכתובת האמיתית ב-X-Forwarded-For; בלי זה
+// הגבלת הקצב הייתה חוסמת את כל המשתמשים יחד ככתובת אחת.
+if (process.env.RENDER_EXTERNAL_URL || process.env.TRUST_PROXY === '1') app.set('trust proxy', 1);
+
+// כותרות אבטחה. CSP מתיר רק את עצמנו, את סקריפט הכניסה של Google
+// ותמונות חיצוניות (ויקימדיה); בלי eval ובלי סקריפטים מוטבעים.
+app.use((req, res, next) => {
+  res.set({
+    'Content-Security-Policy': [
+      "default-src 'self'",
+      "script-src 'self' https://accounts.google.com",
+      "style-src 'self' 'unsafe-inline' https://accounts.google.com",
+      "img-src 'self' data: https:",
+      "connect-src 'self' ws: wss: https://accounts.google.com",
+      "frame-src https://accounts.google.com",
+      "font-src 'self' data:",
+      "media-src 'self'",
+      "object-src 'none'",
+      "base-uri 'self'",
+      "form-action 'self'",
+      "frame-ancestors 'none'",
+    ].join('; '),
+    'X-Content-Type-Options': 'nosniff',
+    'X-Frame-Options': 'DENY',
+    'Referrer-Policy': 'strict-origin-when-cross-origin',
+    'Cross-Origin-Opener-Policy': 'same-origin-allow-popups',
+    'Permissions-Policy': 'microphone=(self), camera=(), geolocation=(), payment=(self)',
+  });
+  const proto = (req.headers['x-forwarded-proto'] || '').split(',')[0].trim();
+  if (proto === 'https' || req.secure) {
+    res.set('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+  }
+  next();
+});
+app.use(express.json({ limit: '32kb' }));
+
+// הגבלות קצב: כניסה/הרשמה נגד ניחוש סיסמאות ויצירת חשבונות המונית,
+// רכישות וחדרים נגד הצפה, בדיקת קודים נגד סריקת קודי חדר/הזמנה.
+const authLimiter = createLimiter({ limit: 30, windowMs: 15 * 60 * 1000, keyOf: ipAndId('username') });
+const registerLimiter = createLimiter({ limit: 200, windowMs: 60 * 60 * 1000, keyOf: ipOf });
+const googleLimiter = createLimiter({ limit: 100, windowMs: 15 * 60 * 1000, keyOf: ipOf });
+const purchaseLimiter = createLimiter({ limit: 60, windowMs: 15 * 60 * 1000, keyOf: ipOf });
+const roomLimiter = createLimiter({ limit: 600, windowMs: 15 * 60 * 1000, keyOf: ipOf });
+const codeLimiter = createLimiter({ limit: 600, windowMs: 15 * 60 * 1000, keyOf: ipOf });
 // תמונות המשחק המאוחסנות אצלנו (במקום hotlinking לוויקימדיה) — שמות מגובבי
 // תוכן, אז אפשר לשמור במטמון הדפדפן לתמיד. לפני הסטטי הכללי כדי שיתפוס קודם.
 app.use('/img', express.static(path.join(PUBLIC_DIR, 'img'), { maxAge: '30d', immutable: true }));
@@ -152,15 +198,13 @@ function guarded(handler) {
 const GOOGLE_CLIENT_ID = (process.env.GOOGLE_CLIENT_ID || '').trim();
 app.get('/api/auth/status', (_req, res) => res.json({ accounts: db.enabled(), googleClientId: GOOGLE_CLIENT_ID || null }));
 
-/** מאמת טוקן של גוגל מול גוגל עצמה, ובודק שהוא הונפק לאפליקציה הזו. */
+/** מאמת Google ID token מול מפתחות החתימה של Google (JWKS). */
 async function verifyGoogleToken(idToken) {
-  const r = await fetch(`https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(idToken)}`);
-  if (!r.ok) return null;
-  const t = await r.json();
-  const issuerOk = t.iss === 'accounts.google.com' || t.iss === 'https://accounts.google.com';
-  if (t.aud !== GOOGLE_CLIENT_ID || !issuerOk || String(t.email_verified) !== 'true' || !t.sub) return null;
-  if (Number(t.exp) * 1000 < Date.now()) return null;
-  return { sub: String(t.sub), email: t.email, name: t.given_name || t.name };
+  try {
+    return await verifyGoogleIdToken(idToken, { clientId: GOOGLE_CLIENT_ID });
+  } catch {
+    return null;
+  }
 }
 
 function starterProfile(displayName) {
@@ -188,7 +232,7 @@ async function referralOutcome(userId, rawCode, { eligible = true } = {}) {
     : { referralRecorded: false, referralWarning: REFERRAL_WARNING };
 }
 
-app.post('/api/auth/google', guarded(async (req, res) => {
+app.post('/api/auth/google', googleLimiter, guarded(async (req, res) => {
   if (!GOOGLE_CLIENT_ID) return res.status(503).json({ error: 'כניסה עם גוגל עדיין לא זמינה' });
   const g = typeof req.body?.credential === 'string' ? await verifyGoogleToken(req.body.credential) : null;
   if (!g) return res.status(401).json({ error: 'האימות מול גוגל נכשל, נסו שוב' });
@@ -205,7 +249,7 @@ app.get('/api/economy', (_req, res) => {
   res.json({ ...economy.publicConfig(), accounts: db.enabled(), billing: billing.publicConfig() });
 });
 
-app.post('/api/auth/register', guarded(async (req, res) => {
+app.post('/api/auth/register', registerLimiter, guarded(async (req, res) => {
   const user = await accounts.register(req.body || {}, starterProfile);
   const referral = await referralOutcome(user.id, req.body?.referralCode);
   const token = await accounts.createSession(user.id);
@@ -213,7 +257,7 @@ app.post('/api/auth/register', guarded(async (req, res) => {
   res.json({ token, user, profile, ...referral });
 }));
 
-app.post('/api/auth/login', guarded(async (req, res) => {
+app.post('/api/auth/login', authLimiter, guarded(async (req, res) => {
   const user = await accounts.login(req.body || {});
   const token = await accounts.createSession(user.id);
   const profile = await accountProfile(user);
@@ -230,7 +274,7 @@ app.get('/api/me', withUser(async (_req, res, user) => {
   res.json({ user, profile });
 }));
 
-app.get('/api/referral/:code', guarded(async (req, res) => {
+app.get('/api/referral/:code', codeLimiter, guarded(async (req, res) => {
   const out = await referrals.inviterForCode(req.params.code);
   if (!out) return res.status(404).json({ error: 'קוד הזמנה לא נמצא' });
   res.json(out);
@@ -288,7 +332,7 @@ app.post('/api/me/store/buy', withUser(async (req, res, user) => {
 }));
 
 // קניית מטבעות דרך Google Play Billing. כבוי עד שמוגדרים מפתחות Play בשרת.
-app.post('/api/me/purchase', withUser(async (req, res, user) => {
+app.post('/api/me/purchase', purchaseLimiter, withUser(async (req, res, user) => {
   // תקינות קודם לזמינות: מוצר חסר/לא מוכר/legacy או טוקן חסר הם 400
   // גם כשהרכישות כבויות; רק בקשה תקינה מקבלת 503 כשהחיוב כבוי.
   const productId = typeof req.body?.productId === 'string' ? req.body.productId : '';
@@ -321,7 +365,9 @@ app.post('/api/me/purchase', withUser(async (req, res, user) => {
   res.json({ credited: !!credited, consumed, gems: profile?.gems | 0, gemsAdded: credited ? (pack.gems || 0) : 0, coins: profile?.coins | 0, amount: credited ? (pack.coins || 0) : 0, energyAdded: credited ? (pack.energy || 0) : 0, firstPurchaseBonusCoins: firstBonus, energy: en.energy, energyNextInMs: en.nextInMs });
 }));
 
-app.delete('/api/me', withUser(async (_req, res, user) => {
+app.delete('/api/me', withUser(async (req, res, user) => {
+  // מחיקה בלתי הפיכה דורשת אישור מפורש בגוף הבקשה, לא רק טוקן מושב
+  if (req.body?.confirm !== 'DELETE') return res.status(400).json({ error: 'נדרש אישור מחיקה מפורש' });
   await accounts.deleteUser(user.id);
   res.json({ ok: true });
 }));
@@ -488,7 +534,7 @@ async function roomEntryError(user, roomId, { allowEvent = true } = {}) {
 
 // משחק אקראי (המסך הראשי): שיבוץ מול יריב אקראי בחדר מדורג.
 // רק רשומים, ואין יותר משחק חינם בלי חדר.
-app.post('/api/quickmatch', async (req, res) => {
+app.post('/api/quickmatch', roomLimiter, async (req, res) => {
   const name = String(req.body?.name || '').slice(0, 24).trim();
   if (!name) return res.status(400).json({ error: 'חסר שם' });
   const roomId = req.body?.roomId || null;
@@ -541,9 +587,20 @@ function publicBase(req) {
   // כך זה עובד בלי להגדיר כלום. localhost הוא היוצא מהכלל: קישור כזה
   // חסר ערך למי שמקבל אותו, ולכן שם נופלים לכתובת ה-LAN.
   const host = req?.headers?.host;
-  if (host && !LOCAL_HOST.test(host)) {
-    const proto = (req.headers['x-forwarded-proto'] || '').split(',')[0].trim()
-      || (req.secure ? 'https' : 'http');
+  // כותרת Host נשלטת על ידי הלקוח: בלי רשימת היתר אפשר לייצר קישורי
+  // הזמנה לדומיין זר (פישינג). מותרים רק הדומיין המתארח, onrender,
+  // localhost וכתובות LAN פרטיות לפיתוח.
+  const hostname = String(host || '').split(':')[0].toLowerCase();
+  const hostedHost = (() => { try { return new URL(hostedUrl() || '').hostname; } catch { return null; } })();
+  const extraHosts = (process.env.ALLOWED_HOSTS || '').split(',').map((h) => h.trim().toLowerCase()).filter(Boolean);
+  const allowedHost = hostname === hostedHost
+    || extraHosts.includes(hostname)
+    || hostname.endsWith('.onrender.com')
+    || hostname.endsWith('.trycloudflare.com')
+    || /^(192\.168\.|10\.|172\.(1[6-9]|2\d|3[01])\.)/.test(hostname);
+  if (host && !LOCAL_HOST.test(host) && allowedHost) {
+    const forwarded = (req.headers['x-forwarded-proto'] || '').split(',')[0].trim();
+    const proto = forwarded === 'https' || req.secure ? 'https' : 'http';
     return `${proto}://${host}`;
   }
 
@@ -558,7 +615,7 @@ const joinUrl = (code, req) => `${publicBase(req)}/player.html?code=${code}`;
 // הקטגוריה נשארת בבחירת השחקנים. רק רשומים יכולים לפתוח או להצטרף.
 // מצב board הוא המשחק הקבוצתי המוסתר, אבל גם הוא לא עוקף הרשמה:
 // כשחשבונות זמינים, אורח שפותח חדר board מקבל 401 כמו בכל משחק.
-app.post('/api/rooms', async (req, res) => {
+app.post('/api/rooms', roomLimiter, async (req, res) => {
   const config = req.body?.config || {};
   if (config.mode === 'board') {
     try {
@@ -592,7 +649,7 @@ app.post('/api/rooms', async (req, res) => {
   }
 });
 
-app.get('/api/rooms/:code', (req, res) => {
+app.get('/api/rooms/:code', codeLimiter, (req, res) => {
   const room = rooms.get(req.params.code);
   if (!room) return res.status(404).json({ error: 'חדר לא נמצא' });
   res.json({
@@ -605,14 +662,14 @@ app.get('/api/rooms/:code', (req, res) => {
   });
 });
 
-app.get('/api/rooms/:code/qr.svg', async (req, res) => {
+app.get('/api/rooms/:code/qr.svg', codeLimiter, async (req, res) => {
   const room = rooms.get(req.params.code);
   if (!room) return res.status(404).end();
   const svg = await QRCode.toString(joinUrl(room.code, req), { type: 'svg', margin: 1, width: 320 });
   res.type('image/svg+xml').send(svg);
 });
 
-app.get('/api/rooms/:code/report', (req, res) => {
+app.get('/api/rooms/:code/report', codeLimiter, (req, res) => {
   const room = rooms.get(req.params.code);
   if (!room) return res.status(404).json({ error: 'חדר לא נמצא' });
   res.json(room.game.report());
@@ -643,7 +700,23 @@ function createServer() {
 }
 
 const { server, secure } = createServer();
-const wss = new WebSocketServer({ server, path: '/ws' });
+const wss = new WebSocketServer({
+  server,
+  path: '/ws',
+  maxPayload: 16 * 1024,
+  // דפדפן זר לא יכול לפתוח WebSocket בשם המשתמש: Origin חייב להתאים ל-Host
+  verifyClient: ({ origin, req }, done) => {
+    if (!origin) return done(true); // לקוחות לא־דפדפניים (בדיקות)
+    try {
+      const originHost = new URL(origin).host.toLowerCase();
+      const host = String(req.headers.host || '').toLowerCase();
+      const local = LOCAL_HOST.test(originHost) && LOCAL_HOST.test(host);
+      return done(local || originHost === host, 403, 'origin not allowed');
+    } catch {
+      return done(false, 403, 'origin not allowed');
+    }
+  },
+});
 
 /** פעולות שהלקוח יכול לבקש, ומי מורשה לבקש אותן. */
 const ACTIONS = {
@@ -665,12 +738,20 @@ const ACTIONS = {
     Array.isArray(msg.alternatives) ? msg.alternatives.slice(0, 4).map((a) => String(a).slice(0, 300)) : []),
 };
 const PLAYER_ONLY = new Set(['resume', 'challenge', 'pass', 'decide', 'answer', 'speech', 'rematch', 'newmatch', 'surrender', 'leave']);
+// start בדו־קרב רק ממתמודד; במצב לוח מסך הלוח (המארח) מתחיל.
+const startAllowed = (room, ws) => room.game.mode === 'duel' ? !!ws.playerId : true;
 
 wss.on('connection', (ws) => {
   ws.isAlive = true;
   ws.on('pong', () => { ws.isAlive = true; });
+  ws.msgWindowStart = Date.now();
+  ws.msgCount = 0;
 
   ws.on('message', (raw) => {
+    // תקרת הודעות לחיבור: תמלול חי הוא כמה הודעות בשנייה, לא מאות
+    const nowMs = Date.now();
+    if (nowMs - ws.msgWindowStart > 60_000) { ws.msgWindowStart = nowMs; ws.msgCount = 0; }
+    if (++ws.msgCount > 900) { ws.close(1008, 'too many messages'); return; }
     let msg;
     try {
       msg = JSON.parse(raw.toString());
@@ -697,6 +778,9 @@ wss.on('connection', (ws) => {
     if (!action) return send(ws, { t: 'error', message: `פעולה לא מוכרת: ${msg.t}` });
     if (PLAYER_ONLY.has(msg.t) && !ws.playerId) {
       return send(ws, { t: 'error', message: 'רק מתמודד יכול לבצע את הפעולה הזו' });
+    }
+    if (msg.t === 'start' && !startAllowed(room, ws)) {
+      return send(ws, { t: 'error', message: 'רק מתמודד יכול להתחיל את המשחק' });
     }
 
     try {

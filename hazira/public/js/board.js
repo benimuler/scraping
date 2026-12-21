@@ -36,7 +36,7 @@ const net = connect({
     live: (msg) => renderLive(msg.live, msg.transcript),
     answer: (msg) => onAnswer(msg),
     error: (msg) => {
-      if (msg.fatal) document.body.innerHTML = `<div class="wrap center"><h1>${msg.message}</h1></div>`;
+      if (msg.fatal) document.body.innerHTML = `<div class="wrap center"><h1>${esc(msg.message)}</h1></div>`;
     },
   },
 });

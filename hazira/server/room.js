@@ -1,5 +1,6 @@
 'use strict';
 
+const crypto = require('crypto');
 const { Game } = require('./game');
 
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // בלי תווים שמתבלבלים
@@ -103,8 +104,9 @@ class RoomRegistry {
 
   newCode() {
     for (let attempt = 0; attempt < 50; attempt++) {
+      // קוד החדר הוא סוד ההזמנה: אקראיות קריפטוגרפית, לא Math.random
       const code = Array.from({ length: CODE_LENGTH }, () =>
-        CODE_ALPHABET[Math.floor(Math.random() * CODE_ALPHABET.length)]).join('');
+        CODE_ALPHABET[crypto.randomInt(CODE_ALPHABET.length)]).join('');
       if (!this.rooms.has(code)) return code;
     }
     throw new Error('לא הצלחתי לייצר קוד חדר פנוי');

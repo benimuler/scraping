@@ -117,8 +117,11 @@ async function init(connectionString = process.env.DATABASE_URL) {
   try {
     pool = new Pool({
       connectionString,
-      // ספקים מנוהלים (Neon, Render) מנפיקים תעודה משלהם; בלי זה החיבור נדחה
-      ssl: /localhost|127\.0\.0\.1/.test(connectionString) ? false : { rejectUnauthorized: false },
+      // Neon מציג תעודה ציבורית תקפה ולכן מאמתים אותה; חיבור פנימי של
+      // Render (dpg-…-a) בלי שם ציבורי לתעודה, ושם אין אימות אפשרי.
+      ssl: /localhost|127\.0\.0\.1/.test(connectionString)
+        ? false
+        : { rejectUnauthorized: /\.neon\.tech(?::|\/|$)/.test(connectionString) },
       max: 5,
       idleTimeoutMillis: 30_000,
       connectionTimeoutMillis: 8_000,

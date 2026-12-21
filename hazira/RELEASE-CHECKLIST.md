@@ -22,3 +22,17 @@
 - כשחלון Google Play מחזיר קבלה, הדפדפן שומר אותה זמנית עבור אותו חשבון משחק בלבד. פתיחה מחדש, חזרה למסך או חזרת הרשת מאפשרות לשלוח שוב בלי לחייב מחדש. השרת מזכה פעם אחת ומאשר שהקבלה נצרכה לפני שמוחקים אותה.
 - לא משייכים קבלות מהמכשיר לחשבון משחק לפי עצם ההתחברות. אם חלון התשלום לא החזיר קבלה כלל (למשל, האפליקציה נסגרה לפני החזרה מ-Play), השחזור הזה לא מכסה את המקרה. לפני פתיחת רכישות יש לבדוק אותו באנדרואיד ולהוסיף שיוך מאומת או מסלול תמיכה מתאים.
 - לבדיקה מקומית: `node --test test/purchase-recovery.test.js test/play-billing-catalog.test.js` ובדיקת `test/ranked-e2e.test.js` על מסד זמני בלבד עם Play מדומה. לפני השקה עדיין נדרשת רכישה ללא חיוב באנדרואיד שמוודאת אישור, דחייה, פתיחה מחדש ורכישה חוזרת.
+
+## כניסה עם Google
+
+הקוד מוכן (כפתור Google Identity Services + אימות ID token בשרת מול JWKS של Google, קישור/יצירת חשבון לפי מייל מאומת, קוד הפניה נשמר). כדי להפעיל:
+
+1. ב-Google Cloud Console, בפרויקט של המשחק: APIs & Services → OAuth consent screen — External, שם האפליקציה "דו קרב תמונות", מייל תמיכה, דומיין מורשה `onrender.com`, ואז Publish.
+2. Credentials → Create credentials → OAuth client ID → Web application, בשם `picduel-web`.
+3. Authorized JavaScript origins (בלי redirect URIs — הכפתור מחזיר ID token ישירות):
+   - `https://hazira-c3uh.onrender.com`
+   - `https://picduel-test-nochat.onrender.com`
+4. מעתיקים את ה-Client ID ומגדירים ב-Render בשני השירותים (`hazira` ו-`picduel-test-nochat`) משתנה סביבה `GOOGLE_CLIENT_ID` עם אותו ערך, ופורסים מחדש.
+5. אימות: `GET /api/auth/status` מחזיר `googleClientId` לא ריק, וכפתור "המשך עם Google" מופיע במסך ההרשמה/כניסה.
+
+בלי `GOOGLE_CLIENT_ID` הכפתור מוסתר, מוצגת הודעה שהכניסה עם Google אינה זמינה, ונקודת הקצה מחזירה 503.
