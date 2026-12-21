@@ -19,6 +19,8 @@
  */
 
 // מדרגות ההפסד בגביעים — אותן חמש מדרגות בכל החדרים (מתועד).
+const antifarm = require('./antifarm');
+
 const LOSS_BRACKETS = [0, 3800, 9000, 18000, 30000];
 
 const ROOMS = {
@@ -359,7 +361,7 @@ function refundEntry(profile, roomId) {
  * אף מטבע ואף גביע — settled:false, והמנגנון ממשיך לחייב תשובה מדויקת
  * במקום לנחש.
  */
-function settleMatch(roomId, winnerProfile, loserProfile) {
+function settleMatch(roomId, winnerProfile, loserProfile, opts = {}) {
   const room = Object.hasOwn(ROOMS, roomId) ? ROOMS[roomId] : null;
   if (!room) return { settled: false, missing: ['unknown-room'] };
 
@@ -376,9 +378,24 @@ function settleMatch(roomId, winnerProfile, loserProfile) {
 
   const leagueBefore = leagueFor(winner.highestTrophyPoints);
 
+  // Anti-farm: חזרתיות חריגה מול אותו יריב באותו יום מקבלת תגמול מופחת
+  // (ראו antifarm.js). בלי מזהי שחקנים (בדיקות יחידה) — תגמול מלא.
+  let factor = 1, countedForMissions = true, priorMatches = 0;
+  if (opts.winnerId && opts.loserId && opts.winnerId !== opts.loserId) {
+    const ledger = antifarm.applyMatchLedger(winner, loser, opts.winnerId, opts.loserId, opts.day || todayKey());
+    factor = ledger.factor; countedForMissions = ledger.countedForMissions; priorMatches = ledger.priorMatches;
+    var winnerRecord = ledger.winnerRecord;
+  }
+  const trophyGainRaw = Math.floor((room.winTrophies + streakBonus) * factor);
+  const trophyGain = winnerRecord ? antifarm.capTrophyGain(winnerRecord, trophyGainRaw) : trophyGainRaw;
+  // מטבעות: החזר דמי הכניסה תמיד, הרווח מעליו מופחת באותו מקדם —
+  // כך אי אפשר להעביר מטבעות מחשבון חלופי שמפסיד בכוונה.
+  const coinGain = room.entryCoins + Math.floor(Math.max(0, room.winCoins - room.entryCoins) * factor);
+  const scaledLoss = Math.floor(loss * factor);
+
   // המנצח: מטבעות הזכייה + גביעי החדר + בונוס רצף (רק ניצחון מדורג)
-  winner.coins += room.winCoins;
-  winner.trophyPoints += room.winTrophies + streakBonus;
+  winner.coins += coinGain;
+  winner.trophyPoints += trophyGain;
   winner.highestTrophyPoints = Math.max(winner.highestTrophyPoints, winner.trophyPoints);
   winner.rankedWins += 1;
   winner.rankedWinStreak += 1;
@@ -388,7 +405,7 @@ function settleMatch(roomId, winnerProfile, loserProfile) {
   // אף פעם לא מתחת לאפס. הדלתא המדווחת היא הירידה בפועל אחרי הרצפה,
   // לא ההפסד הנקוב בטבלה (למשל יתרה 3 והפסד 5 => דלתא ‎-3).
   const loserTrophiesBefore = loser.trophyPoints;
-  loser.trophyPoints = Math.max(0, loser.trophyPoints - loss);
+  loser.trophyPoints = Math.max(0, loser.trophyPoints - scaledLoss);
   const loserTrophyDelta = loser.trophyPoints - loserTrophiesBefore;
   loser.rankedLosses += 1;
   loser.rankedWinStreak = 0;
@@ -398,9 +415,10 @@ function settleMatch(roomId, winnerProfile, loserProfile) {
   return {
     settled: true,
     missing: [],
+    antiFarm: { factor, countedForMissions, priorMatches },
     winner: {
       profile: winner,
-      delta: { coins: room.winCoins, trophies: room.winTrophies + streakBonus },
+      delta: { coins: coinGain, trophies: trophyGain },
       streak: winner.rankedWinStreak,
       streakBonusApplied: streakBonus > 0,
       leagueBefore,

@@ -36,3 +36,23 @@
 5. אימות: `GET /api/auth/status` מחזיר `googleClientId` לא ריק, וכפתור "המשך עם Google" מופיע במסך ההרשמה/כניסה.
 
 בלי `GOOGLE_CLIENT_ID` הכפתור מוסתר, מוצגת הודעה שהכניסה עם Google אינה זמינה, ונקודת הקצה מחזירה 503.
+
+## Anti-farm (תגמולים חוזרים והפניות)
+
+- מול אותו יריב באותו יום (שעון ישראל): משחקים 1–3 תגמול מלא, 4–6 חצי, 7+ עשירית; תקרה 500 גביעים ביום מיריב אחד. מטבעות: החזר כניסה תמיד, הרווח מופחת באותו מקדם. משימות יומיות ובונוס קטגוריה נספרים רק ב־3 המשחקים הראשונים מול אותו יריב.
+- הפניה: נחסמת באותה טביעת הרשמה (IP+דפדפן מגובבים, בלי IP גולמי), כינוי מייל של אותה תיבה (נקודות/+tag בג׳ימייל), או מעגל בגרף ההפניות. מוזמן מזכה רק מגיל חשבון 10 דקות, ומזמין מזכה לכל היותר 5 הפניות ביום (העודף מתעכב). מומלץ להגדיר ב־Render את `SIGNUP_FINGERPRINT_SECRET` (ערך אקראי ארוך, זהה בבדיקה ובייצור לא נדרש) כדי שהטביעה תהיה יציבה גם אם `DATABASE_URL` משתנה; בלי זה היא נגזרת מ־`DATABASE_URL` ב־Render.
+
+## Play RTDN — החזר/chargeback (Pub/Sub)
+
+הקוד מוכן: `POST /api/play/rtdn` מאמת OIDC JWT של Pub/Sub (חתימת Google, aud, מייל חשבון שירות), ומבטל זיכוי קריסטלים/מטבעות/אנרגיה/בונוס רכישה ראשונה על `voidedPurchaseNotification` או ביטול רכישה חד־פעמית, באופן אידמפוטנטי לפי messageId וטוקן. בלי ההגדרה למטה הנקודה מחזירה 503 ולא מעבדת כלום.
+
+הגדרה חד־פעמית (Google Cloud + Play Console + Render):
+
+1. Google Cloud Console, פרויקט `picduel-play-test`: Pub/Sub → Create topic, למשל `play-rtdn`.
+2. Play Console → האפליקציה → Monetization setup → Real-time developer notifications: בוחרים את ה־topic (`projects/picduel-play-test/topics/play-rtdn`), שולחים test notification ושומרים. אם Play מבקש הרשאה, נותנים ל־`google-play-developer-notifications@system.gserviceaccount.com` תפקיד Pub/Sub Publisher על ה־topic.
+3. Pub/Sub → Subscriptions → Create subscription על ה־topic: Delivery type = Push, Endpoint URL = `https://hazira-c3uh.onrender.com/api/play/rtdn`, מסמנים Enable authentication ובוחרים/יוצרים חשבון שירות ייעודי (למשל `play-rtdn-push@picduel-play-test.iam.gserviceaccount.com`), Audience = אותה כתובת endpoint בדיוק.
+4. Render, שירות `hazira` (ייצור): מגדירים `PLAY_RTDN_AUDIENCE=https://hazira-c3uh.onrender.com/api/play/rtdn` ו־`PLAY_RTDN_SERVICE_ACCOUNT_EMAIL=<מייל חשבון השירות מהצעד הקודם>`, ופורסים מחדש. `PLAY_PACKAGE_NAME=com.picduel.app` כבר מוגדר.
+5. אימות: שולחים שוב test notification מ־Play Console; התשובה צריכה להיות 200 עם `result: test-ok` (בפעם השנייה עם אותו messageId: `duplicate-message`). בקשה בלי טוקן תקף מחזירה 401.
+6. לסביבת בדיקה אפשר topic/subscription נפרדים עם endpoint של `picduel-test-nochat` ואותם משתנים שם; לא לחבר את ה־topic של הייצור לשני ה־endpoints.
+
+הערות: החזר חלקי לפי כמות (`refundType=2`) מבטל את מלוא הזיכוי כי המוצרים נמכרים בכמות 1. מה שכבר בוזבז מנוכה עד רצפת אפס, בלי חוב. טוקן שבוטל לפני זיכוי נחסם מזיכוי מאוחר.

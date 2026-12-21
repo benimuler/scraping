@@ -62,8 +62,41 @@ async function verifyGoogleIdToken(idToken, { clientId, now = Date.now() } = {})
   return { sub: String(claims.sub), email: claims.email, name: claims.given_name || claims.name };
 }
 
+/**
+ * אימות JWT חתום בידי Google (למשל OIDC של Pub/Sub push): חתימת RS256
+ * מול JWKS, iss של Google, aud מדויק, תוקף, ואם נדרש — מייל חשבון
+ * השירות המאומת. מחזיר את ה־claims או null.
+ */
+async function verifyGoogleJwt(token, { audience, email = null, now = Date.now() } = {}) {
+  if (!audience || typeof token !== 'string' || token.length > 8192) return null;
+  const parts = token.split('.');
+  if (parts.length !== 3) return null;
+  let header; let claims;
+  try { header = b64json(parts[0]); claims = b64json(parts[1]); } catch { return null; }
+  if (header.alg !== 'RS256' || !header.kid) return null;
+  const auds = Array.isArray(claims.aud) ? claims.aud : [claims.aud];
+  if (!auds.includes(audience) || !ISSUERS.has(claims.iss)) return null;
+  const nowSec = Math.floor(now / 1000);
+  if (!Number.isFinite(claims.exp) || claims.exp < nowSec) return null;
+  if (Number.isFinite(claims.iat) && claims.iat > nowSec + 300) return null;
+  if (email) {
+    if (String(claims.email || '').toLowerCase() !== String(email).toLowerCase()) return null;
+    if (String(claims.email_verified) !== 'true') return null;
+  }
+  let keys = await googleKeys();
+  let jwk = keys.find((k) => k.kid === header.kid);
+  if (!jwk) { keys = await googleKeys(true); jwk = keys.find((k) => k.kid === header.kid); }
+  if (!jwk) return null;
+  try {
+    const key = crypto.createPublicKey({ key: jwk, format: 'jwk' });
+    const ok = crypto.verify('RSA-SHA256', Buffer.from(`${parts[0]}.${parts[1]}`), key,
+      Buffer.from(parts[2], 'base64url'));
+    return ok ? claims : null;
+  } catch { return null; }
+}
+
 module.exports = {
-  verifyGoogleIdToken,
+  verifyGoogleIdToken, verifyGoogleJwt,
   _test: {
     setFetch(f) { fetchImpl = f; cache = { keys: null, expiresAt: 0 }; },
     reset() { fetchImpl = (...a) => fetch(...a); cache = { keys: null, expiresAt: 0 }; },

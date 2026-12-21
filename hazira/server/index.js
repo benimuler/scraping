@@ -18,6 +18,8 @@ const accounts = require('./accounts');
 const economy = require('./economy');
 const billing = require('./billing');
 const referrals = require('./referrals');
+const antifarm = require('./antifarm');
+const rtdn = require('./rtdn');
 const features = require('./features');
 const { verifyGoogleIdToken } = require('./google-auth');
 const { createLimiter, ipOf, ipAndId } = require('./rate-limit');
@@ -197,6 +199,7 @@ function guarded(handler) {
 
 /** הלקוח שואל מראש אם בכלל להציע הרשמה. */
 const GOOGLE_CLIENT_ID = (process.env.GOOGLE_CLIENT_ID || '').trim();
+const signupFp = (req) => antifarm.signupFingerprint(req.ip, req.headers['user-agent']);
 app.get('/api/auth/status', (_req, res) => res.json({ accounts: db.enabled(), googleClientId: GOOGLE_CLIENT_ID || null }));
 
 /** מאמת Google ID token מול מפתחות החתימה של Google (JWKS). */
@@ -237,7 +240,7 @@ app.post('/api/auth/google', googleLimiter, guarded(async (req, res) => {
   if (!GOOGLE_CLIENT_ID) return res.status(503).json({ error: 'כניסה עם גוגל עדיין לא זמינה' });
   const g = typeof req.body?.credential === 'string' ? await verifyGoogleToken(req.body.credential) : null;
   if (!g) return res.status(401).json({ error: 'האימות מול גוגל נכשל, נסו שוב' });
-  const { user, created } = await accounts.loginWithGoogle(g, starterProfile);
+  const { user, created } = await accounts.loginWithGoogle(g, starterProfile, { signupFingerprint: signupFp(req) });
   const referral = await referralOutcome(user.id, req.body?.referralCode, { eligible: created });
   const token = await accounts.createSession(user.id);
   const profile = await accountProfile(user);
@@ -251,7 +254,7 @@ app.get('/api/economy', (_req, res) => {
 });
 
 app.post('/api/auth/register', registerLimiter, guarded(async (req, res) => {
-  const user = await accounts.register(req.body || {}, starterProfile);
+  const user = await accounts.register(req.body || {}, starterProfile, { signupFingerprint: signupFp(req) });
   const referral = await referralOutcome(user.id, req.body?.referralCode);
   const token = await accounts.createSession(user.id);
   const profile = await accountProfile(user);
@@ -343,6 +346,8 @@ app.post('/api/me/purchase', purchaseLimiter, withUser(async (req, res, user) =>
   if (!billing.enabled()) return res.status(503).json({ error: 'רכישות לא זמינות כרגע' });
   const owner = await accounts.purchaseOwner(token);
   if (owner && owner !== user.id) return res.status(409).json({ error: 'הרכישה הזו שייכת לחשבון אחר' });
+  const priorState = await accounts.purchaseState(token);
+  if (priorState?.refunded) return res.status(409).json({ error: 'הרכישה הוחזרה ולא ניתן לזכות אותה', reason: 'refunded' });
   const check = await billing.verify(productId, token, { reportState: true });
   if (!check.ok) return res.status(check.reason === 'play-error' ? 502 : 400).json({ error: 'לא הצלחנו לאמת את הרכישה', reason: check.reason });
   // A consumed Play purchase is only a successful retry if it is in our ledger.
@@ -363,11 +368,17 @@ app.post('/api/me/purchase', purchaseLimiter, withUser(async (req, res, user) =>
     }
   }
   let firstBonus = 0;
-  if (credited) { const b = await accounts.mutateProfile(user.id, (p) => ({ ok: true, bonus: features.firstPurchaseBonus(p), profile: p })); firstBonus = b?.bonus || 0; }
+  if (credited) firstBonus = await accounts.grantFirstPurchaseBonus(user.id, token, features.FIRST_PURCHASE_BONUS_COINS);
   const profile = await accounts.getProfile(user.id);
   const en = economy.energyState(profile);
   res.json({ credited: !!credited, consumed, gems: profile?.gems | 0, gemsAdded: credited ? (pack.gems || 0) : 0, coins: profile?.coins | 0, amount: credited ? (pack.coins || 0) : 0, energyAdded: credited ? (pack.energy || 0) : 0, firstPurchaseBonusCoins: firstBonus, energy: en.energy, energyNextInMs: en.nextInMs });
 }));
+
+// התראות Play (החזר/chargeback) דרך Pub/Sub push מאומת OIDC.
+app.post('/api/play/rtdn', purchaseLimiter, (req, res) => {
+  if (!db.enabled()) return res.status(503).json({ error: 'db unavailable' });
+  return rtdn.handler(req, res);
+});
 
 app.delete('/api/me', withUser(async (req, res, user) => {
   // מחיקה בלתי הפיכה דורשת אישור מפורש בגוף הבקשה, לא רק טוקן מושב
@@ -927,7 +938,7 @@ async function settleSeriesMatch(room, { winnerId, loserId }, attempt = 0) {
       const winnerProfile = profiles.get(winner?.userId);
       const loserProfile = profiles.get(loser?.userId);
       if (!winnerProfile || !loserProfile) return refundProfiles(profiles, receipt);
-      const result = economy.settleMatch(roomId, winnerProfile, loserProfile);
+      const result = economy.settleMatch(roomId, winnerProfile, loserProfile, { winnerId: winner.userId, loserId: loser.userId });
       if (!result.settled) return { ...refundProfiles(profiles, receipt), result };
       return {
         result, state: 'settled',
@@ -947,10 +958,10 @@ async function settleSeriesMatch(room, { winnerId, loserId }, attempt = 0) {
     // משחק גביעים ראשון שהושלם מזכה בהפניה (פעם אחת, אידמפוטנטי)
     for (const uid of userIds) referrals.qualify(uid).catch(err => console.error('זיכוי הפניה נכשל:', err.message));
     for (const [uid, won, delta] of [[winner.userId, true, result.winner.delta?.trophies || 0], [loser.userId, false, result.loser.delta?.trophies || 0]]) {
-      accounts.mutateProfile(uid, (p) => ({ ok: true, profile: p, ...features.applyMatch(p, { key: `match:${id}:${uid}`, won, friend: !!game.friend, categoryId: game.history?.at(-1)?.categoryId || null, categories: content.list(), trophyDelta: delta }) })).catch(() => {});
+      accounts.mutateProfile(uid, (p) => ({ ok: true, profile: p, ...features.applyMatch(p, { key: `match:${id}:${uid}`, won, counted: result.antiFarm?.countedForMissions !== false, friend: !!game.friend, categoryId: game.history?.at(-1)?.categoryId || null, categories: content.list(), trophyDelta: delta }) })).catch(() => {});
     }
     game.settlement = {
-      settled: true, roomId,
+      settled: true, roomId, rewardFactor: result.antiFarm?.factor ?? 1,
       winner: {
         playerId: winnerId, name: winner.name, delta: result.winner.delta,
         streak: result.winner.streak, leagueBefore: result.winner.leagueBefore,

@@ -1,6 +1,9 @@
 'use strict';
 const crypto = require('crypto');
 const db = require('./db');
+const { emailAliasKey } = require('./antifarm');
+const MIN_INVITEE_AGE_MIN = 10; // חשבון חדש לא מזכה מיד
+const MAX_QUALIFIED_PER_DAY = 5; // תקרה יומית למזמין; העודף מתעכב למחר
 const REWARD = 500;
 const MILESTONES = [{ count: 3, coins: 1000 }, { count: 10, coins: 5000 }];
 const CODE_RE = /^[A-Z0-9]{6,10}$/;
@@ -20,14 +23,33 @@ async function ensureCode(userId) {
   }
   throw new Error('referral code generation failed');
 }
-/** Record once at registration only. Existing users never call this. */
+/** Record once at registration only. Existing users never call this.
+ * Anti-farm: חוסם הפניה עצמית עקיפה — אותו מכשיר/רשת (טביעת הרשמה),
+ * כינוי מייל של אותה תיבה, או מעגל בגרף ההפניות (A→B→…→A). */
 async function record(inviteeId, rawCode) {
   const code = norm(rawCode);
   if (!CODE_RE.test(code)) return { recorded: false, reason: 'invalid-code' };
-  const inv = await db.query('SELECT id FROM users WHERE referral_code=$1', [code]);
-  const inviterId = inv.rows[0]?.id;
-  if (!inviterId) return { recorded: false, reason: 'unknown-code' };
+  const inv = await db.query(
+    `SELECT i.id AS inviter_id, i.email AS inviter_email, i.signup_fingerprint AS inviter_fp,
+            e.email AS invitee_email, e.signup_fingerprint AS invitee_fp
+       FROM users i, users e WHERE i.referral_code = $1 AND e.id = $2`, [code, inviteeId]);
+  const row = inv.rows[0];
+  if (!row) return { recorded: false, reason: 'unknown-code' };
+  const inviterId = row.inviter_id;
   if (inviterId === inviteeId) return { recorded: false, reason: 'self' };
+  if (row.inviter_fp && row.invitee_fp && row.inviter_fp === row.invitee_fp) {
+    return { recorded: false, reason: 'same-device' };
+  }
+  const a = emailAliasKey(row.inviter_email), b = emailAliasKey(row.invitee_email);
+  if (a && b && a === b) return { recorded: false, reason: 'email-alias' };
+  // מעגל: המוזמן הוא אב קדמון של המזמין בגרף ההפניות
+  const cycle = await db.query(
+    `WITH RECURSIVE ancestors AS (
+       SELECT inviter_id AS id FROM referrals WHERE invitee_id = $1
+       UNION
+       SELECT r.inviter_id FROM referrals r JOIN ancestors a ON r.invitee_id = a.id
+     ) SELECT 1 FROM ancestors WHERE id = $2`, [inviterId, inviteeId]);
+  if (cycle.rowCount) return { recorded: false, reason: 'cycle' };
   const done = await db.query(
     `INSERT INTO referrals (invitee_id, inviter_id, code) VALUES ($1,$2,$3)
      ON CONFLICT (invitee_id) DO NOTHING RETURNING invitee_id`,
@@ -43,6 +65,23 @@ async function credit(client, userId, coins) {
 async function qualify(inviteeId) {
   if (!db.enabled()) return { qualified: false };
   return db.transaction(async (client) => {
+    // שערי anti-farm: חשבון מוזמן חדש מדי לא מזכה עדיין (יזוכה במשחק
+    // הבא אחרי 10 דקות), ומזמין לא מזכה יותר מ־5 הפניות ביום.
+    const gate = await client.query(
+      `SELECT r.inviter_id,
+              (e.created_at <= now() - ($2::int * interval '1 minute')) AS old_enough,
+              (SELECT count(*) FROM referrals q
+                WHERE q.inviter_id = r.inviter_id
+                  AND q.qualified_at >= date_trunc('day', now() AT TIME ZONE 'Asia/Jerusalem')
+                                        AT TIME ZONE 'Asia/Jerusalem') AS today_count
+         FROM referrals r JOIN users e ON e.id = r.invitee_id
+        WHERE r.invitee_id = $1 AND r.qualified_at IS NULL`,
+      [inviteeId, MIN_INVITEE_AGE_MIN]);
+    if (!gate.rowCount) return { qualified: false };
+    if (!gate.rows[0].old_enough) return { qualified: false, reason: 'too-new' };
+    if (Number(gate.rows[0].today_count) >= MAX_QUALIFIED_PER_DAY) {
+      return { qualified: false, reason: 'daily-cap' };
+    }
     const claimed = await client.query(
       `UPDATE referrals SET qualified_at=now() WHERE invitee_id=$1 AND qualified_at IS NULL
        RETURNING inviter_id`, [inviteeId]);
@@ -86,4 +125,4 @@ async function inviterForCode(rawCode) {
   const found = await db.query('SELECT display_name FROM users WHERE referral_code=$1', [code]);
   return found.rows[0] ? { inviterName: found.rows[0].display_name, reward: REWARD } : null;
 }
-module.exports = { REWARD, MILESTONES, norm, ensureCode, record, qualify, status, inviterForCode };
+module.exports = { REWARD, MILESTONES, MIN_INVITEE_AGE_MIN, MAX_QUALIFIED_PER_DAY, norm, ensureCode, record, qualify, status, inviterForCode };

@@ -38,15 +38,16 @@ function categoryOfDay(categories, now = new Date()) {
   return categories[h % categories.length];
 }
 /** Apply one settled trophy match. key makes retries idempotent. */
-function applyMatch(p, { key, won, friend = false, categoryId = null, categories = [], trophyDelta = 0 }, now = new Date()) {
+function applyMatch(p, { key, won, friend = false, categoryId = null, categories = [], trophyDelta = 0, counted = true }, now = new Date()) {
   ensure(p, now);
   if (key && p.featureKeys.includes(key)) return { duplicate: true };
   if (key) p.featureKeys = [...p.featureKeys.slice(-99), key];
-  p.missions.play++; if (won) p.missions.wins++; if (friend) p.missions.friend++;
+  // Anti-farm: משחק חוזר מול אותו יריב מעבר ל־3 ביום לא מקדם משימות.
+  if (counted) { p.missions.play++; if (won) p.missions.wins++; if (friend) p.missions.friend++; }
   p.weekly.points = Math.max(0, p.weekly.points + (trophyDelta | 0));
   let categoryBonus = 0;
   const cat = categoryOfDay(categories, now);
-  if (won && cat && categoryId === cat.id && p.categoryBonusDay !== dayKey(now)) {
+  if (counted && won && cat && categoryId === cat.id && p.categoryBonusDay !== dayKey(now)) {
     p.categoryBonusDay = dayKey(now); categoryBonus = CATEGORY_BONUS; p.coins = (p.coins | 0) + categoryBonus;
   }
   return { duplicate: false, categoryBonus };

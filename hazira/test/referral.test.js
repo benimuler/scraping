@@ -42,6 +42,8 @@ T('referral pays 500/500 once after first trophy game, milestones at 3', async (
   // no reward before qualifying game
   assert.equal(await coins(inviter.id), inv0);
   for (const inv of invitees) {
+    // anti-farm: חשבון מוזמן צריך להיות בן 10 דקות לפחות כדי לזכות
+    await db.query("UPDATE users SET created_at = now() - interval '1 hour' WHERE id=$1", [inv.id]);
     const before = await coins(inv.id);
     const q = await referrals.qualify(inv.id);
     assert.equal(q.qualified, true);

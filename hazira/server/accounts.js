@@ -91,7 +91,7 @@ function validate(username, password, email) {
 
 const userOut = (row) => ({ id: row.id, username: row.username, displayName: row.display_name });
 
-async function register({ username, password, displayName, email }, starterProfile = null) {
+async function register({ username, password, displayName, email }, starterProfile = null, opts = {}) {
   const problem = validate(username, password, email ?? '');
   if (problem) throw Object.assign(new Error(problem), { status: 400 });
 
@@ -112,11 +112,11 @@ async function register({ username, password, displayName, email }, starterProfi
   try {
     await db.query(
       `WITH created AS (
-         INSERT INTO users (id, username, display_name, password_hash, email) VALUES ($1, $2, $3, $4, $5)
+         INSERT INTO users (id, username, display_name, password_hash, email, signup_fingerprint) VALUES ($1, $2, $3, $4, $5, $7)
          RETURNING id
        )
        INSERT INTO profiles (user_id, data) SELECT id, $6::jsonb FROM created WHERE $6::jsonb IS NOT NULL`,
-      [id, name, shown, await hashPassword(password), mail, starterProfile?.(shown) ?? null],
+      [id, name, shown, await hashPassword(password), mail, starterProfile?.(shown) ?? null, opts.signupFingerprint || null],
     );
   } catch (err) {
     // מירוץ בין שתי הרשמות לאותו שם/מייל: האינדקס הייחודי מכריע, לא שגיאת 500
@@ -146,7 +146,7 @@ async function login({ username, email, password }) {
  * מייל מאומת שכבר קיים בחשבון מחבר אליו; אחרת נוצר חשבון חדש בלי סיסמה.
  * @returns {{user, created:boolean}}
  */
-async function loginWithGoogle({ sub, email, name }, starterProfile = null) {
+async function loginWithGoogle({ sub, email, name }, starterProfile = null, opts = {}) {
   const mail = normEmail(email);
   let found = await db.query('SELECT id, username, display_name FROM users WHERE google_sub = $1', [sub]);
   if (!found.rowCount && mail) {
@@ -178,11 +178,11 @@ async function loginWithGoogle({ sub, email, name }, starterProfile = null) {
   try {
     await db.query(
       `WITH created AS (
-         INSERT INTO users (id, username, display_name, password_hash, email, google_sub)
-         VALUES ($1, $2, $3, NULL, $4, $5) RETURNING id
+         INSERT INTO users (id, username, display_name, password_hash, email, google_sub, signup_fingerprint)
+         VALUES ($1, $2, $3, NULL, $4, $5, $7) RETURNING id
        )
        INSERT INTO profiles (user_id, data) SELECT id, $6::jsonb FROM created WHERE $6::jsonb IS NOT NULL`,
-      [id, username, shown, mail || null, sub, starterProfile?.(shown) ?? null],
+      [id, username, shown, mail || null, sub, starterProfile?.(shown) ?? null, opts.signupFingerprint || null],
     );
   } catch (err) {
     if (err.code !== '23505') throw err;
@@ -371,7 +371,8 @@ async function creditPurchase(userId, { token, productId, orderId, coins = 0, en
   const done = await db.query(
     `WITH ins AS (
        INSERT INTO purchases (token, user_id, product_id, order_id, coins, energy, gems)
-       VALUES ($2, $1, $3, $4, $5::int, $6::int, $8::int)
+       SELECT $2, $1, $3, $4, $5::int, $6::int, $8::int
+        WHERE NOT EXISTS (SELECT 1 FROM voided_purchase_tokens WHERE token = $2)
        ON CONFLICT (token) DO NOTHING
        RETURNING 1)
      UPDATE profiles
@@ -398,6 +399,92 @@ async function creditPurchase(userId, { token, productId, orderId, coins = 0, en
 async function purchaseOwner(token) {
   const r = await db.query('SELECT user_id FROM purchases WHERE token = $1', [token]);
   return r.rows[0]?.user_id || null;
+}
+
+/** מצב רכישה ביומן: {userId, refunded} או null. */
+async function purchaseState(token) {
+  const r = await db.query('SELECT user_id, refunded_at FROM purchases WHERE token = $1', [token]);
+  if (!r.rows[0]) {
+    const v = await db.query('SELECT 1 FROM voided_purchase_tokens WHERE token = $1', [token]);
+    return v.rowCount ? { userId: null, refunded: true, voidedBeforeCredit: true } : null;
+  }
+  return { userId: r.rows[0].user_id, refunded: !!r.rows[0].refunded_at };
+}
+
+/**
+ * בונוס רכישה ראשונה, אטומי מול החזר: נועל את שורת הרכישה, מוודא שלא
+ * הוחזרה, מזכה ורושם bonus_coins כדי ש־RTDN מאוחר יוכל לבטל גם אותו.
+ */
+async function grantFirstPurchaseBonus(userId, token, bonusCoins) {
+  return db.transaction(async (client) => {
+    const pur = await client.query(
+      'SELECT refunded_at, bonus_coins FROM purchases WHERE token = $1 AND user_id = $2 FOR UPDATE',
+      [token, userId]);
+    if (!pur.rows[0] || pur.rows[0].refunded_at || pur.rows[0].bonus_coins > 0) return 0;
+    const prof = await client.query('SELECT data FROM profiles WHERE user_id = $1 FOR UPDATE', [userId]);
+    if (!prof.rows[0] || prof.rows[0].data.firstPurchaseBonus) return 0;
+    const data = { ...prof.rows[0].data, firstPurchaseBonus: true,
+      coins: Math.min(1_000_000_000, (prof.rows[0].data.coins | 0) + bonusCoins) };
+    await client.query('UPDATE profiles SET data = $2::jsonb, updated_at = now() WHERE user_id = $1', [userId, data]);
+    await client.query('UPDATE purchases SET bonus_coins = $2 WHERE token = $1', [token, bonusCoins]);
+    return bonusCoins;
+  });
+}
+
+/**
+ * ביטול זיכוי רכישה בעקבות החזר/chargeback מ־Play (RTDN). אידמפוטנטי:
+ * refunded_at הוא השער היחיד. מנכה קריסטלים/מטבעות/אנרגיה/בונוס עד
+ * רצפת אפס (מה שכבר בוזבז לא יוצר חוב), ורושם את הטוקן כמבוטל כדי
+ * שזיכוי מאוחר מאותו טוקן ייחסם. messageId נרשם באותה עסקה.
+ */
+async function refundPurchase(token, { orderId = null, reason = 'voided', messageId = null } = {}) {
+  return db.transaction(async (client) => {
+    if (messageId) {
+      const seen = await client.query(
+        `INSERT INTO play_notifications (message_id, kind, result) VALUES ($1, $2, 'processing')
+         ON CONFLICT (message_id) DO NOTHING RETURNING message_id`, [messageId, reason]);
+      if (!seen.rowCount) return { result: 'duplicate-message' };
+    }
+    await client.query(
+      `INSERT INTO voided_purchase_tokens (token, order_id, reason) VALUES ($1, $2, $3)
+       ON CONFLICT (token) DO NOTHING`, [token, orderId, reason]);
+    const pur = await client.query(
+      'SELECT user_id, coins, energy, gems, bonus_coins, refunded_at FROM purchases WHERE token = $1 FOR UPDATE',
+      [token]);
+    let result;
+    if (!pur.rows[0]) {
+      result = 'voided-before-credit';
+    } else if (pur.rows[0].refunded_at) {
+      result = 'already-refunded';
+    } else {
+      const row = pur.rows[0];
+      const prof = await client.query('SELECT data FROM profiles WHERE user_id = $1 FOR UPDATE', [row.user_id]);
+      if (prof.rows[0]) {
+        const d = { ...prof.rows[0].data };
+        d.gems = Math.max(0, (d.gems | 0) - (row.gems | 0));
+        d.coins = Math.max(0, (d.coins | 0) - (row.coins | 0) - (row.bonus_coins | 0));
+        if (row.energy) d.energy = Math.max(0, (Number.isFinite(d.energy) ? d.energy : 6) - (row.energy | 0));
+        if (row.bonus_coins) d.firstPurchaseBonus = false;
+        await client.query('UPDATE profiles SET data = $2::jsonb, updated_at = now() WHERE user_id = $1', [row.user_id, d]);
+      }
+      await client.query(
+        'UPDATE purchases SET refunded_at = now(), refund_reason = $2 WHERE token = $1', [token, reason]);
+      result = 'refunded';
+    }
+    if (messageId) {
+      await client.query('UPDATE play_notifications SET result = $2 WHERE message_id = $1', [messageId, result]);
+    }
+    return { result };
+  });
+}
+
+/** רישום התראת RTDN שאינה החזר (בדיקה/רכישה) — אידמפוטנטי לפי messageId. */
+async function recordPlayNotification(messageId, kind, result) {
+  if (!messageId) return { result };
+  const done = await db.query(
+    `INSERT INTO play_notifications (message_id, kind, result) VALUES ($1, $2, $3)
+     ON CONFLICT (message_id) DO NOTHING RETURNING message_id`, [messageId, kind, result]);
+  return { result: done.rowCount ? result : 'duplicate-message' };
 }
 
 async function saveProfile(userId, profile) {
@@ -566,5 +653,5 @@ async function deleteUser(userId) {
 module.exports = {
   hashPassword, verifyPassword, validate,
   register, login, loginWithGoogle, createSession, userForToken, endSession, deleteUser,
-  getProfile, saveProfile, grantWelcomeOnce, loadLegacyProfile, claimDaily, mutateProfile, mutateProfiles, openRankedEntry, closeRankedEntry, staleRankedEntries, eventBoard, creditPurchase, purchaseOwner, recordDuel, findDuel, applyDuelOnce, history, leaderboard,
+  getProfile, saveProfile, grantWelcomeOnce, loadLegacyProfile, claimDaily, mutateProfile, mutateProfiles, openRankedEntry, closeRankedEntry, staleRankedEntries, eventBoard, creditPurchase, purchaseOwner, purchaseState, grantFirstPurchaseBonus, refundPurchase, recordPlayNotification, recordDuel, findDuel, applyDuelOnce, history, leaderboard,
 };

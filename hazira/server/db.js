@@ -100,6 +100,24 @@ const SCHEMA = `
     PRIMARY KEY (user_id, milestone)
   );
 
+  -- Anti-farm / RTDN (2026-12-21): טביעת הרשמה מגובבת, סימון החזר רכישה,
+  -- טוקנים שבוטלו ב-Play לפני זיכוי, ויומן התראות RTDN לאידמפוטנטיות.
+  ALTER TABLE users ADD COLUMN IF NOT EXISTS signup_fingerprint text;
+  ALTER TABLE purchases ADD COLUMN IF NOT EXISTS bonus_coins integer NOT NULL DEFAULT 0;
+  ALTER TABLE purchases ADD COLUMN IF NOT EXISTS refunded_at timestamptz;
+  ALTER TABLE purchases ADD COLUMN IF NOT EXISTS refund_reason text;
+  CREATE TABLE IF NOT EXISTS voided_purchase_tokens (
+    token text PRIMARY KEY,
+    order_id text,
+    reason text,
+    created_at timestamptz NOT NULL DEFAULT now()
+  );
+  CREATE TABLE IF NOT EXISTS play_notifications (
+    message_id text PRIMARY KEY,
+    kind text NOT NULL,
+    result text NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT now()
+  );
 `;
 
 let pool = null;
