@@ -312,9 +312,12 @@ async function closeRankedEntry(id, userIds, fn) {
   });
 }
 
-async function staleRankedEntries() {
+async function staleRankedEntries(maxAgeMs = 6 * 60 * 60 * 1000) {
   return (await db.query(
-    "SELECT id, user_a, user_b FROM ranked_entries WHERE state = 'open' AND opened_at < now() - interval '6 hours' ORDER BY opened_at LIMIT 100",
+    `SELECT id, user_a, user_b FROM ranked_entries
+      WHERE state = 'open' AND opened_at < now() - ($1::bigint * interval '1 millisecond')
+      ORDER BY opened_at LIMIT 100`,
+    [Math.max(0, Math.floor(maxAgeMs))],
   )).rows;
 }
 
@@ -375,22 +378,84 @@ async function saveProfile(userId, profile) {
 }
 
 async function recordDuel(userId, duel) {
-  await db.query(
+  const done = await db.query(
     `INSERT INTO duels (id, user_id, opponent_name, category, won, correct, passes,
-                        best_streak, fastest_ms, clock_left_ms, xp_gained)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
+                        best_streak, fastest_ms, clock_left_ms, xp_gained, duel_key, reward)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+     ON CONFLICT (user_id, duel_key) WHERE duel_key IS NOT NULL DO NOTHING
+     RETURNING id`,
     [
       crypto.randomUUID(), userId, duel.opponentName || null, duel.category || null,
       !!duel.won, duel.correct | 0, duel.passes | 0, duel.bestStreak | 0,
       duel.fastestMs ?? null, duel.clockLeftMs ?? null, duel.xpGained | 0,
+      duel.duelKey || null, duel.reward ? JSON.stringify(duel.reward) : null,
     ],
   );
+  return done.rowCount > 0;
+}
+
+async function findDuel(userId, duelKey) {
+  if (!duelKey) return null;
+  const found = await db.query(
+    'SELECT xp_gained, reward FROM duels WHERE user_id = $1 AND duel_key = $2',
+    [userId, duelKey],
+  );
+  const row = found.rows[0];
+  return row ? { xpGained: row.xp_gained | 0, reward: row.reward || null } : null;
+}
+
+/**
+ * מקפל סיבוב לפרופיל ורושם אותו בהיסטוריה בפעולה אטומית אחת, פעם אחת
+ * לכל (משתמש, duelKey). כך סליקת השרת ודיווח הלקוח על אותו סיבוב —
+ * בכל סדר ובמקביל — מזכים XP ורושמים היסטוריה פעם אחת בלבד, והדיווח
+ * הכפול מקבל את התגמול המקורי שנשמר.
+ * fn(profile) מחזירה {profile, xpGained, reward, ...}.
+ */
+async function applyDuelOnce(userId, duel, fn) {
+  return db.transaction(async (client) => {
+    const found = await client.query(
+      'SELECT data FROM profiles WHERE user_id = $1 FOR UPDATE', [userId],
+    );
+    if (!found.rows[0]) return null;
+    const profile = found.rows[0].data;
+    if (duel.duelKey) {
+      const existing = await client.query(
+        'SELECT xp_gained, reward FROM duels WHERE user_id = $1 AND duel_key = $2',
+        [userId, duel.duelKey],
+      );
+      if (existing.rows[0]) {
+        return {
+          duplicate: true, profile,
+          xpGained: existing.rows[0].xp_gained | 0,
+          reward: existing.rows[0].reward || null,
+        };
+      }
+    }
+    const out = fn(JSON.parse(JSON.stringify(profile)));
+    if (!out?.profile) return out;
+    await client.query(
+      'UPDATE profiles SET data = $2::jsonb, updated_at = now() WHERE user_id = $1',
+      [userId, JSON.stringify(out.profile)],
+    );
+    await client.query(
+      `INSERT INTO duels (id, user_id, opponent_name, category, won, correct, passes,
+                          best_streak, fastest_ms, clock_left_ms, xp_gained, duel_key, reward)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
+      [
+        crypto.randomUUID(), userId, duel.opponentName || null, duel.category || null,
+        !!duel.won, duel.correct | 0, duel.passes | 0, duel.bestStreak | 0,
+        duel.fastestMs ?? null, duel.clockLeftMs ?? null, out.xpGained | 0,
+        duel.duelKey || null, out.reward ? JSON.stringify(out.reward) : null,
+      ],
+    );
+    return { ...out, duplicate: false };
+  });
 }
 
 async function history(userId, limit = 30) {
   const found = await db.query(
     `SELECT played_at, opponent_name, category, won, correct, passes,
-            best_streak, fastest_ms, clock_left_ms, xp_gained
+            best_streak, fastest_ms, clock_left_ms, xp_gained, duel_key
        FROM duels WHERE user_id = $1 ORDER BY played_at DESC LIMIT $2`,
     [userId, Math.min(100, Math.max(1, limit))],
   );
@@ -405,6 +470,7 @@ async function history(userId, limit = 30) {
     fastestMs: r.fastest_ms,
     clockLeftMs: r.clock_left_ms,
     xpGained: r.xp_gained,
+    duelId: r.duel_key || null,
   }));
 }
 
@@ -468,5 +534,5 @@ async function deleteUser(userId) {
 module.exports = {
   hashPassword, verifyPassword, validate,
   register, login, loginWithGoogle, createSession, userForToken, endSession, deleteUser,
-  getProfile, saveProfile, grantWelcomeOnce, loadLegacyProfile, claimDaily, mutateProfile, mutateProfiles, openRankedEntry, closeRankedEntry, staleRankedEntries, eventBoard, creditPurchase, purchaseOwner, recordDuel, history, leaderboard,
+  getProfile, saveProfile, grantWelcomeOnce, loadLegacyProfile, claimDaily, mutateProfile, mutateProfiles, openRankedEntry, closeRankedEntry, staleRankedEntries, eventBoard, creditPurchase, purchaseOwner, recordDuel, findDuel, applyDuelOnce, history, leaderboard,
 };

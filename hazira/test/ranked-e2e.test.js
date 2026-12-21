@@ -181,9 +181,23 @@ function fakePlay({ state = 0, consumption = 0 } = {}) {
 T('רכישה: כבוי כברירת מחדל, בלי הגדרות Play אין זיכוי', async () => {
   const a = await newUser('קנה0');
   const r = await post('/api/me/purchase', { productId: 'gems_100', purchaseToken: 'x'.repeat(30) }, a.token);
-  assert.equal(r.status, 503);
+  assert.equal(r.status, 503, 'בקשה תקינה כשהחיוב כבוי היא 503');
   assert.equal((await get('/api/economy')).billing.enabled, false);
   assert.equal((await profileOf(a)).coins, 500);
+  // באג 9: בקשה לא תקינה היא 400 גם כשהחיוב כבוי — לא 503
+  for (const body of [
+    { productId: 'nope_999', purchaseToken: 'x'.repeat(30) },
+    { productId: 'coins_500', purchaseToken: 'x'.repeat(30) }, // legacy
+    { productId: 'bolts_6', purchaseToken: 'x'.repeat(30) }, // legacy
+    { purchaseToken: 'x'.repeat(30) }, // חסר מוצר
+    { productId: 'gems_100' }, // חסר טוקן
+    { productId: 'gems_100', purchaseToken: 'short' },
+    {},
+  ]) {
+    const bad = await post('/api/me/purchase', body, a.token);
+    assert.equal(bad.status, 400, JSON.stringify(body));
+  }
+  assert.equal((await profileOf(a)).gems, 100, 'אף בקשה לא זיכתה');
 });
 
 T('רכישה מאומתת מזכה פעם אחת, גם במקביל, וצורכת מול Google', async () => {
@@ -450,4 +464,124 @@ T('Play recovery: pending/declined do not credit, consumption retry does not dup
     delete process.env.PLAY_PACKAGE_NAME;
     delete process.env.PLAY_SERVICE_ACCOUNT_JSON;
   }
+});
+
+T('באג 1: אורח לא פותח חדר board ולא מצטרף אליו כשחקן (401)', async () => {
+  const guest = await post('/api/rooms', { config: { mode: 'board' } });
+  assert.equal(guest.status, 401, JSON.stringify(guest.body));
+  const a = await newUser('לוח1');
+  const created = await post('/api/rooms', { config: { mode: 'board' } }, a.token);
+  assert.equal(created.status, 200, JSON.stringify(created.body));
+  // אורח שמנסה להצטרף כשחקן לחדר board נדחה ב-WebSocket
+  const sock = new WebSocket(`ws://${base}/ws`);
+  const err = await new Promise((resolve) => {
+    sock.on('open', () => sock.send(JSON.stringify({ t: 'hello', role: 'player', code: created.body.code, name: 'אורח' })));
+    sock.on('message', (raw) => {
+      const m = JSON.parse(raw.toString());
+      if (m.t === 'error') resolve(m);
+    });
+    setTimeout(() => resolve(null), 3000);
+  });
+  assert.ok(err && /רשומים/.test(err.message), JSON.stringify(err));
+  sock.close();
+});
+
+T('באג 4: הפניה לא תקינה מחזירה referralRecorded:false ואזהרה בעברית', async () => {
+  const stamp = Date.now().toString(36);
+  const unknown = await post('/api/auth/register', {
+    username: `refbad${stamp}`, email: `refbad${stamp}@example.test`,
+    password: 'Passw0rd!x9', displayName: 'refbad', referralCode: 'NOPE1234',
+  });
+  assert.equal(unknown.status, 200, JSON.stringify(unknown.body));
+  assert.equal(unknown.body.referralRecorded, false);
+  assert.match(unknown.body.referralWarning, /קוד ההזמנה לא תקין/);
+
+  const malformed = await post('/api/auth/register', {
+    username: `refbad2${stamp}`, email: `refbad2${stamp}@example.test`,
+    password: 'Passw0rd!x9', displayName: 'refbad2', referralCode: '!!',
+  });
+  assert.equal(malformed.body.referralRecorded, false);
+  assert.match(malformed.body.referralWarning, /קוד ההזמנה/);
+
+  // קוד תקין עדיין נרשם ומדווח true
+  const inviter = await newUser('מזמין');
+  const mine = await get('/api/me/referral', inviter.token);
+  const valid = await post('/api/auth/register', {
+    username: `refok${stamp}`, email: `refok${stamp}@example.test`,
+    password: 'Passw0rd!x9', displayName: 'refok', referralCode: mine.code,
+  });
+  assert.equal(valid.body.referralRecorded, true, JSON.stringify(valid.body));
+
+  // בלי קוד בכלל אין שדה — לא אזהרת שווא
+  const none = await newUser('בלי_קוד');
+  assert.ok(none.token);
+});
+
+T('באג 3: סליקת שרת רושמת היסטוריה ו-XP, דיווח לקוח כפול לא מזכה שוב', async () => {
+  matchmaker.tickets.clear();
+  const a = await newUser('סליקהא'); const b = await newUser('סליקהב');
+  const code = await match(a, b);
+  const [ca, cb] = await startBoth(code, a, b);
+  const duelId = ca.state.duel.id;
+  assert.ok(duelId);
+  ca.send({ t: 'leave' });
+  await cb.until((st) => st.phase === 'finished' && st.settlement?.settled);
+
+  // בלי שום דיווח לקוח: ההיסטוריה וה-XP כבר בשרת מהסליקה
+  const histB = (await get('/api/me/history', b.token)).duels;
+  const histA = (await get('/api/me/history', a.token)).duels;
+  assert.equal(histB.length, 1);
+  assert.equal(histA.length, 1);
+  assert.equal(histB[0].duelId, duelId);
+  assert.equal(histB[0].won, true);
+  const xpB = (await profileOf(b)).xp;
+  assert.ok(xpB > 0, 'המנצח קיבל XP מהשרת');
+  assert.equal(histB[0].xpGained, xpB);
+
+  // דיווח לקוח על אותו סיבוב: duplicate, בלי XP או היסטוריה נוספים
+  const report = await post('/api/me/duel', {
+    duelId,
+    round: { won: true, correct: 0, passes: 0, bestStreak: 0, fastestMs: null, clockLeftMs: 45000, categoryId: histB[0].category },
+    opponentName: a.name, categoryName: histB[0].category,
+  }, b.token);
+  assert.equal(report.status, 200, JSON.stringify(report.body));
+  assert.equal(report.body.duplicate, true);
+  assert.equal(report.body.xpGained, xpB, 'אותו תגמול מקורי');
+  assert.equal((await profileOf(b)).xp, xpB, 'אין XP כפול');
+  assert.equal((await get('/api/me/history', b.token)).duels.length, 1, 'אין שורת היסטוריה כפולה');
+
+  // גם במקביל: שני דיווחים חוזרים לא משנים כלום
+  const again = await Promise.all([1, 2].map(() => post('/api/me/duel', {
+    duelId, round: { won: true, correct: 9, passes: 0, bestStreak: 9, fastestMs: 500, clockLeftMs: 1000 },
+  }, b.token)));
+  assert.ok(again.every((r) => r.body.duplicate === true));
+  assert.equal((await profileOf(b)).xp, xpB);
+  ca.sock.close(); cb.sock.close();
+});
+
+T('באג 2: בעליית שרת דמי כניסה תקועים מוחזרים מיד ופעם אחת', async () => {
+  matchmaker.tickets.clear();
+  const a = await newUser('תקועא'); const b = await newUser('תקועב');
+  const code = await match(a, b);
+  const [ca, cb] = await startBoth(code, a, b);
+  assert.equal((await profileOf(a)).coins, 450);
+  assert.equal((await profileOf(b)).coins, 450);
+  const { recoverStaleEntries } = require('../server/index');
+
+  // ריצה תקופתית לא נוגעת ברישום טרי של משחק פעיל
+  await recoverStaleEntries();
+  assert.equal((await profileOf(a)).coins, 450);
+
+  // עליית שרת: הרישום תקוע מהתהליך הקודם ומוחזר מיד, גם במקביל
+  await Promise.all([
+    recoverStaleEntries({ startup: true }),
+    recoverStaleEntries({ startup: true }),
+  ]);
+  assert.equal((await profileOf(a)).coins, 500);
+  assert.equal((await profileOf(b)).coins, 500);
+  // ריצה נוספת לא מזכה שוב
+  await recoverStaleEntries({ startup: true });
+  assert.equal((await profileOf(a)).coins, 500);
+  assert.equal((await profileOf(b)).coins, 500);
+  ca.sock.close(); cb.sock.close();
 });

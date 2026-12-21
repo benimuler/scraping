@@ -92,6 +92,7 @@ class Game {
     this.readyIds = new Set();
     this.readinessEpoch = 0;
     this._resumePhase = null;
+    this.cancelled = null; // {reason, byPlayerId} — ביטול שיבוץ מהיר בלובי
   }
 
   get randomCategories() { return this._randomCategories ?? !!this.ranked; }
@@ -114,12 +115,22 @@ class Game {
       : null;
     const category = requested || this.content.pickCategory(taken, this.rand);
     if (!category) throw new Error('נגמרו הקטגוריות הפנויות');
+    // בחירה שלא כובדה (תפוסה או לא מוכרת) לא מוחלפת בשקט: הלקוח מציג
+    // הודעה בעברית על השיבוץ מחדש, כדי שהשחקן לא יגלה זאת רק בדו־קרב.
+    const categoryReassigned = categoryId && !requested ? {
+      requestedId: String(categoryId).slice(0, 64),
+      requestedName: this.content.category(categoryId)?.name || null,
+      assignedId: category,
+      assignedName: this.content.category(category)?.name || category,
+      reason: taken.has(categoryId) ? 'taken' : 'invalid',
+    } : null;
 
     this.players.set(id, {
       id,
       userId, // חשבון רשום — בסיס הסליקה הכלכלית. null אצל אורחים.
       name: String(name || 'מתמודד').slice(0, 24).trim() || 'מתמודד',
       categoryId: category,
+      categoryReassigned,
       alive: true,
       connected: true,
       tiles: new Set(),
@@ -233,7 +244,19 @@ class Game {
     const p = this.players.get(playerId);
     if (!p) return;
     if (this._seriesActive()) return this._forfeitMatch(playerId, 'left');
-    if (this.phase === PHASES.LOBBY) return this.removePlayer(playerId);
+    if (this.phase === PHASES.LOBBY) {
+      // שיבוץ מהיר שכבר זוג: ביטול בלובי מבטל את הזוג כולו ומחזיר את
+      // היריב לתור, במקום להשאיר אותו ממתין בחדר שלעולם לא יתחיל.
+      if (this.config.quick && !this.cancelled) {
+        this.cancelled = { reason: 'opponent-cancelled', byPlayerId: playerId };
+        this.readyIds.clear();
+        this.readinessEpoch++;
+        try { this.hooks.quickCancel?.(this, p); } catch { /* הביטול עצמו כבר נרשם */ }
+        this._publish();
+        return;
+      }
+      return this.removePlayer(playerId);
+    }
     p.connected = false;
     this._publish();
   }
@@ -995,6 +1018,7 @@ class Game {
       phase: this.phase,
       mode: this.mode,
       quick: !!this.config.quick,
+      cancelled: this.cancelled,
       pendingCategory: this.pendingCategory,
       randomCategories: !!this.randomCategories,
       friend: !!this.friend,
@@ -1024,6 +1048,7 @@ class Game {
         tiles: p.tiles.size,
         categoryId: p.categoryId,
         category: this.content.category(p.categoryId)?.name || p.categoryId,
+        categoryReassigned: p.categoryReassigned || null,
         stats: p.stats,
       })),
       lastResult: this.lastResult,
@@ -1069,7 +1094,9 @@ class Game {
         name: me.name,
         alive: me.alive,
         tiles: me.tiles.size,
+        categoryId: me.categoryId,
         category: this.content.category(me.categoryId)?.name,
+        categoryReassigned: me.categoryReassigned || null,
         isMyTurn: duel ? duel.activeId === forPlayerId : this.controlId === forPlayerId,
         inDuel: !!duel && (duel.challengerId === forPlayerId || duel.defenderId === forPlayerId),
       };

@@ -131,3 +131,36 @@ T('משחק אקראי עדיין עובד לרשומים ודורש חדר', as
   assert.equal(ca.state.randomCategories, true);
   ca.sock.close(); cb.sock.close();
 });
+
+T('באג 5: משחק חבר הבא — כל שחקן בוחר קטגוריה והבחירה נכנסת לתוקף', async () => {
+  const a = await newUser('הבאא'); const b = await newUser('הבב');
+  const created = await post('/api/rooms', { roomId: 'classic' }, a.token);
+  const ca = ws(created.body.code, a, 'flags-europe');
+  const cb = ws(created.body.code, b, 'mammals');
+  await ca.until((c) => c.state?.players.length === 2);
+  ca.send({ t: 'start', epoch: ca.state.readiness.epoch });
+  cb.send({ t: 'start', epoch: cb.state.readiness.epoch });
+  await ca.until((c) => c.state?.phase === 'duel_intro');
+  await sleep(200);
+  ca.send({ t: 'leave' });
+  await cb.until((c) => c.state?.phase === 'finished' && c.state?.settlement?.settled);
+  assert.equal(cb.state.friend, true);
+  assert.equal(cb.state.randomCategories, false, 'חבר מדורג בוחר קטגוריות, לא אקראי');
+
+  const cats = require('../server/content').ContentLibrary
+    ? new (require('../server/content').ContentLibrary)().list().map((c) => c.id)
+    : [];
+  const [catA, catB] = cats.filter((id) => id !== 'flags-europe' && id !== 'mammals');
+  const epoch = cb.state.readiness.epoch;
+  ca.send({ t: 'newmatch', epoch, categoryId: catA });
+  await cb.until((c) => c.state?.pendingCategory?.[ca.id] === catA);
+  cb.send({ t: 'newmatch', epoch, categoryId: catB });
+  await cb.until((c) => c.state?.phase === 'duel_intro' && c.state?.series?.round === 1);
+  const byId = Object.fromEntries(cb.state.players.map((p) => [p.id, p.categoryId]));
+  assert.equal(byId[ca.id], catA);
+  assert.equal(byId[cb.id], catB);
+  await sleep(200);
+  assert.equal((await profileOf(a)).coins, 400, 'דמי כניסה למשחק החדש נגבו');
+  assert.equal((await profileOf(b)).coins, 500);
+  ca.sock.close(); cb.sock.close();
+});

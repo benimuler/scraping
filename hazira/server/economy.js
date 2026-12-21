@@ -387,8 +387,11 @@ function settleMatch(roomId, winnerProfile, loserProfile) {
   winner.bestRankedWinStreak = Math.max(winner.bestRankedWinStreak, winner.rankedWinStreak);
 
   // המפסיד: דמי הכניסה כבר נגבו בפתיחת המשחק; כאן יורדים רק גביעים,
-  // אף פעם לא מתחת לאפס.
+  // אף פעם לא מתחת לאפס. הדלתא המדווחת היא הירידה בפועל אחרי הרצפה,
+  // לא ההפסד הנקוב בטבלה (למשל יתרה 3 והפסד 5 => דלתא ‎-3).
+  const loserTrophiesBefore = loser.trophyPoints;
   loser.trophyPoints = Math.max(0, loser.trophyPoints - loss);
+  const loserTrophyDelta = loser.trophyPoints - loserTrophiesBefore;
   loser.rankedLosses += 1;
   loser.rankedWinStreak = 0;
 
@@ -407,7 +410,7 @@ function settleMatch(roomId, winnerProfile, loserProfile) {
     },
     loser: {
       profile: loser,
-      delta: { coins: 0, trophies: -loss },
+      delta: { coins: 0, trophies: loserTrophyDelta },
       streak: 0,
     },
   };

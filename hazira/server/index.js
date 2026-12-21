@@ -171,15 +171,31 @@ async function accountProfile(user) {
   return economy.withEconomy(stored);
 }
 
+const REFERRAL_WARNING = 'קוד ההזמנה לא תקין או לא נמצא, ולכן פרס ההזמנה לא נרשם. אפשר להמשיך לשחק כרגיל.';
+/**
+ * רושם הפניה ומדווח ללקוח במפורש אם נרשמה. קוד לא תקין לא מפיל הרשמה,
+ * אבל גם לא נבלע בשקט: referralRecorded:false + אזהרה בעברית לממשק.
+ */
+async function referralOutcome(userId, rawCode, { eligible = true } = {}) {
+  if (rawCode === undefined || rawCode === null || rawCode === '') return {};
+  let recorded = false;
+  if (eligible) {
+    try { recorded = !!(await referrals.record(userId, rawCode))?.recorded; } catch { recorded = false; }
+  }
+  return recorded
+    ? { referralRecorded: true }
+    : { referralRecorded: false, referralWarning: REFERRAL_WARNING };
+}
+
 app.post('/api/auth/google', guarded(async (req, res) => {
   if (!GOOGLE_CLIENT_ID) return res.status(503).json({ error: 'כניסה עם גוגל עדיין לא זמינה' });
   const g = typeof req.body?.credential === 'string' ? await verifyGoogleToken(req.body.credential) : null;
   if (!g) return res.status(401).json({ error: 'האימות מול גוגל נכשל, נסו שוב' });
   const { user, created } = await accounts.loginWithGoogle(g, starterProfile);
-  if (created && req.body?.referralCode) await referrals.record(user.id, req.body.referralCode).catch(() => {});
+  const referral = await referralOutcome(user.id, req.body?.referralCode, { eligible: created });
   const token = await accounts.createSession(user.id);
   const profile = await accountProfile(user);
-  res.json({ token, user, profile });
+  res.json({ token, user, profile, ...referral });
 }));
 
 // ההגדרות הציבוריות של מנגנון הגביעים והמטבעות — כרטיסי החדרים, הליגות
@@ -190,10 +206,10 @@ app.get('/api/economy', (_req, res) => {
 
 app.post('/api/auth/register', guarded(async (req, res) => {
   const user = await accounts.register(req.body || {}, starterProfile);
-  if (req.body?.referralCode) await referrals.record(user.id, req.body.referralCode).catch(() => {});
+  const referral = await referralOutcome(user.id, req.body?.referralCode);
   const token = await accounts.createSession(user.id);
   const profile = await accountProfile(user);
-  res.json({ token, user, profile });
+  res.json({ token, user, profile, ...referral });
 }));
 
 app.post('/api/auth/login', guarded(async (req, res) => {
@@ -249,11 +265,13 @@ app.post('/api/me/store/buy', withUser(async (req, res, user) => {
 
 // קניית מטבעות דרך Google Play Billing. כבוי עד שמוגדרים מפתחות Play בשרת.
 app.post('/api/me/purchase', withUser(async (req, res, user) => {
-  if (!billing.enabled()) return res.status(503).json({ error: 'רכישות לא זמינות כרגע' });
-  const productId = String(req.body?.productId || '');
-  const token = String(req.body?.purchaseToken || '');
+  // תקינות קודם לזמינות: מוצר חסר/לא מוכר/legacy או טוקן חסר הם 400
+  // גם כשהרכישות כבויות; רק בקשה תקינה מקבלת 503 כשהחיוב כבוי.
+  const productId = typeof req.body?.productId === 'string' ? req.body.productId : '';
+  const token = typeof req.body?.purchaseToken === 'string' ? req.body.purchaseToken : '';
   const pack = billing.sellablePack(productId);
   if (!pack || token.length < 10 || token.length > 4096) return res.status(400).json({ error: 'בקשת רכישה לא תקינה' });
+  if (!billing.enabled()) return res.status(503).json({ error: 'רכישות לא זמינות כרגע' });
   const owner = await accounts.purchaseOwner(token);
   if (owner && owner !== user.id) return res.status(409).json({ error: 'הרכישה הזו שייכת לחשבון אחר' });
   const check = await billing.verify(productId, token, { reportState: true });
@@ -299,7 +317,65 @@ function sanitizeRound(raw) {
     bestStreak: Math.min(correct, int(r.bestStreak, 60)),
     fastestMs: Number.isFinite(fastest) && fastest >= 100 && fastest <= 120000 ? Math.round(fastest) : null,
     clockLeftMs: int(r.clockLeftMs, 120000),
+    totalMs: int(r.totalMs, 300000),
+    totalAnswers: int(r.totalAnswers, 120),
     categoryId: typeof r.categoryId === 'string' ? r.categoryId.slice(0, 64) : undefined,
+  };
+}
+
+const DUEL_KEY_RE = /^[A-Za-z0-9:_-]{8,128}$/;
+function duelKeyOf(raw) {
+  if (raw === undefined || raw === null || raw === '') return null;
+  return typeof raw === 'string' && DUEL_KEY_RE.test(raw) ? raw : false;
+}
+
+/**
+ * רושם סיבוב אחד (היסטוריה + XP) פעם אחת לכל משתמש ו-duelId. גם סליקת
+ * השרת בסוף משחק וגם דיווח הלקוח עוברים כאן, אז מי שדיווח ראשון קובע
+ * והשני מקבל duplicate עם התגמול המקורי — בלי XP כפול ובלי שורת
+ * היסטוריה כפולה. בלי duelId (לקוח ישן) נשמרת ההתנהגות הקודמת.
+ */
+async function recordRoundOnce(user, rawRound, { opponentName = null, categoryName = null, duelKey = null } = {}) {
+  const round = sanitizeRound(rawRound);
+  await accountProfile(user);
+  const outcome = await accounts.applyDuelOnce(user.id, {
+    duelKey,
+    opponentName: typeof opponentName === 'string' ? opponentName.slice(0, 24) : null,
+    category: typeof categoryName === 'string' ? categoryName.slice(0, 64) : null,
+    won: round.won,
+    correct: round.correct,
+    passes: round.passes,
+    bestStreak: round.bestStreak,
+    fastestMs: round.fastestMs,
+    clockLeftMs: round.clockLeftMs,
+  }, (before) => {
+    // Older server-side profiles may predate this version flag; keep the
+    // stored wallet fields while using the current normalizer.
+    const current = { ...before, version: progression.emptyProfile(user.displayName).version };
+    const applied = progression.applyRound(current, round);
+    const bests = progression.personalBests(current, round);
+    const unlocked = applied.unlocked.map((t) => ({ id: t.id, icon: t.icon, name: t.name, desc: t.desc }));
+    return {
+      ...applied,
+      bests,
+      unlocked,
+      reward: {
+        xpGained: applied.xpGained,
+        levelUp: applied.levelAfter > applied.levelBefore,
+        unlocked,
+        bests,
+      },
+    };
+  });
+  if (!outcome) return null;
+  const reward = outcome.reward || { xpGained: outcome.xpGained, levelUp: false, unlocked: [], bests: [] };
+  return {
+    duplicate: !!outcome.duplicate,
+    profile: economy.withEconomy(outcome.profile),
+    xpGained: reward.xpGained ?? outcome.xpGained ?? 0,
+    levelUp: !!reward.levelUp,
+    unlocked: reward.unlocked || [],
+    bests: reward.bests || [],
   };
 }
 
@@ -310,44 +386,28 @@ function sanitizeRound(raw) {
 const DUEL_REPORT_COOLDOWN_MS = Number(process.env.DUEL_REPORT_COOLDOWN_MS ?? 4000);
 const lastDuelReport = new Map();
 app.post('/api/me/duel', withUser(async (req, res, user) => {
+  const duelKey = duelKeyOf(req.body?.duelId ?? req.body?.round?.duelId);
+  if (duelKey === false) return res.status(400).json({ error: 'מזהה דו־קרב לא תקין' });
+  // דיווח חוזר על סיבוב שכבר נרשם (למשל בסליקת השרת) אינו ניפוח:
+  // מחזירים את התגמול המקורי בלי לגעת ב-XP או בהיסטוריה שוב.
+  if (duelKey && await accounts.findDuel(user.id, duelKey)) {
+    const outcome = await recordRoundOnce(user, req.body?.round, {
+      opponentName: req.body?.opponentName, categoryName: req.body?.categoryName, duelKey,
+    });
+    if (!outcome) return res.status(404).json({ error: 'אין פרופיל' });
+    return res.json(outcome);
+  }
   // דו־קרב נמשך יותר מכמה שניות: דיווחים בקצב מהיר הם ניפוח ניסיון
   const nowMs = Date.now();
   if (nowMs - (lastDuelReport.get(user.id) || 0) < DUEL_REPORT_COOLDOWN_MS) {
     return res.status(429).json({ error: 'דיווח דו־קרב מהיר מדי' });
   }
   lastDuelReport.set(user.id, nowMs);
-  const round = sanitizeRound(req.body?.round);
-  await accountProfile(user);
-  const outcome = await accounts.mutateProfile(user.id, before => {
-    // Older server-side profiles may predate this version flag; keep the
-    // stored wallet fields while using the current normalizer.
-    const current = { ...before, version: progression.emptyProfile(user.displayName).version };
-    return {
-      ...progression.applyRound(current, round),
-      bests: progression.personalBests(current, round),
-    };
+  const outcome = await recordRoundOnce(user, req.body?.round, {
+    opponentName: req.body?.opponentName, categoryName: req.body?.categoryName, duelKey,
   });
   if (!outcome) return res.status(404).json({ error: 'אין פרופיל' });
-  const bests = outcome.bests;
-  await accounts.recordDuel(user.id, {
-    opponentName: req.body?.opponentName,
-    category: req.body?.categoryName,
-    won: round.won,
-    correct: round.correct,
-    passes: round.passes,
-    bestStreak: round.bestStreak,
-    fastestMs: round.fastestMs,
-    clockLeftMs: round.clockLeftMs,
-    xpGained: outcome.xpGained,
-  });
-
-  res.json({
-    profile: economy.withEconomy(outcome.profile),
-    xpGained: outcome.xpGained,
-    levelUp: outcome.levelAfter > outcome.levelBefore,
-    unlocked: outcome.unlocked.map((t) => ({ id: t.id, icon: t.icon, name: t.name, desc: t.desc })),
-    bests,
-  });
+  res.json(outcome);
 }));
 
 app.get('/api/me/history', withUser(async (req, res, user) => {
@@ -470,12 +530,22 @@ const joinUrl = (code, req) => `${publicBase(req)}/player.html?code=${code}`;
 // משחק חבר: הזמנה עם קוד, אבל לא חינם ועם גביעים — אותם דמי כניסה
 // (מטבעות + 2 ברקים) ואותה סליקת גביעים כמו החדר המדורג שנבחר.
 // הקטגוריה נשארת בבחירת השחקנים. רק רשומים יכולים לפתוח או להצטרף.
-// מצב board הוא המשחק הקבוצתי המוסתר ונשמר כפי שהיה.
+// מצב board הוא המשחק הקבוצתי המוסתר, אבל גם הוא לא עוקף הרשמה:
+// כשחשבונות זמינים, אורח שפותח חדר board מקבל 401 כמו בכל משחק.
 app.post('/api/rooms', async (req, res) => {
   const config = req.body?.config || {};
   if (config.mode === 'board') {
-    const room = rooms.create({ ...config, ranked: null, quick: false });
-    return res.json({ code: room.code, joinUrl: joinUrl(room.code, req) });
+    try {
+      // בלי מסד נתונים אין חשבונות בכלל (פיתוח מקומי); האכיפה חלה
+      // כשהחשבונות זמינים, כמו בהצטרפות ב-WebSocket.
+      const user = db.enabled() ? await requireRegistered(req, res) : null;
+      if (db.enabled() && !user) return;
+      const room = rooms.create({ ...config, ranked: null, quick: false });
+      room.hostUserId = user?.id || null;
+      return res.json({ code: room.code, joinUrl: joinUrl(room.code, req) });
+    } catch (err) {
+      return sendError(res, err);
+    }
   }
   try {
     const user = await requireRegistered(req, res);
@@ -678,10 +748,55 @@ async function chargeSeriesEntries(room) {
   }
 }
 
+/**
+ * בסליקת משחק השרת עצמו רושם היסטוריה ו-XP לשני השחקנים על כל סיבובי
+ * המשחק, מהנתונים שבידיו — לא מחכים לדיווח הלקוח שעלול לא להגיע
+ * (ניתוק, סגירת לשונית). הדיווח של הלקוח על אותו duelId מתמזג בלי
+ * כפילות דרך recordRoundOnce.
+ */
+async function recordSettlementHistory(room) {
+  if (!db.enabled()) return;
+  const game = room.game;
+  const players = [...game.players.values()];
+  for (const result of game.history) {
+    if (!result.duelId || !result.perPlayer) continue;
+    for (const player of players) {
+      const mine = result.perPlayer[player.id];
+      if (!player.userId || !mine) continue;
+      const opponent = players.find((p) => p.id !== player.id);
+      try {
+        await recordRoundOnce(
+          { id: player.userId, displayName: player.name },
+          {
+            won: result.winnerId === player.id,
+            correct: mine.correct,
+            passes: mine.passes,
+            bestStreak: mine.bestStreak,
+            fastestMs: mine.fastestMs,
+            clockLeftMs: result.clocks?.[player.id] ?? 0,
+            totalMs: mine.totalMs,
+            totalAnswers: (result.rounds || []).filter((r) => r.outcome === 'correct').length,
+            categoryId: result.categoryId,
+          },
+          { opponentName: opponent?.name || null, categoryName: result.categoryName, duelKey: result.duelId },
+        );
+      } catch (err) {
+        console.error('רישום היסטוריה בסליקה נכשל:', err.message);
+      }
+    }
+  }
+}
+
 async function settleSeriesMatch(room, { winnerId, loserId }, attempt = 0) {
   const game = room.game;
   const entry = room.entryCharged;
-  if (!entry || room.pendingRankedRefund) return;
+  if (room.pendingRankedRefund) return;
+  if (!entry) {
+    // אין דמי כניסה לסלק (ירד לידידות), אבל ההיסטוריה וה-XP עדיין
+    // נרשמים בשרת — דיווח הלקוח יתמזג בלי כפילות.
+    await recordSettlementHistory(room);
+    return;
+  }
   const { id, roomId, userIds } = entry;
   const winner = game.players.get(winnerId);
   const loser = game.players.get(loserId);
@@ -700,6 +815,9 @@ async function settleSeriesMatch(room, { winnerId, loserId }, attempt = 0) {
     if (room.entryCharged?.id !== id) return;
     room.entryCharged = null;
     const result = outcome?.result;
+    // היסטוריה ו-XP מהשרת, לפני שידור הסליקה — גם כשהסליקה הכלכלית
+    // עצמה לא בוצעה והדמי הוחזרו, הסיבובים ששוחקו עדיין נספרים.
+    await recordSettlementHistory(room);
     if (!result?.settled) {
       game.settlement = { settled: false, missing: result?.missing, roomId };
       return broadcastEconomy(room);
@@ -740,12 +858,34 @@ async function refundUnfinishedRanked(room) {
   }
 }
 
-async function recoverStaleEntries() {
-  if (!db.enabled()) return;
-  for (const entry of await accounts.staleRankedEntries()) {
-    const users = [entry.user_a, entry.user_b].filter(Boolean);
-    await accounts.closeRankedEntry(entry.id, users, refundProfiles);
+/**
+ * החזר דמי כניסה תקועים. בעליית השרת ({startup:true}) כל רישום פתוח
+ * הוא שריד של תהליך קודם — החדר שלו כבר לא קיים — ולכן מוחזר מיד,
+ * בלי לחכות שש שעות. בריצה תקופתית מוחזרים רק ישנים משש שעות, כדי לא
+ * לגעת במשחק פעיל. ההחזר אידמפוטנטי: closeRankedEntry נועל את הרישום
+ * הפתוח, וריצות מקבילות או חוזרות לא מזכות פעמיים.
+ */
+async function recoverStaleEntries({ startup = false } = {}) {
+  if (!db.enabled()) return { refunded: 0 };
+  let refunded = 0;
+  // בעלייה מרוקנים את כל התקועים, לא רק את מאה הראשונים
+  for (let batch = 0; batch < 100; batch++) {
+    const entries = await accounts.staleRankedEntries(startup ? 0 : undefined);
+    if (!entries.length) break;
+    let progressed = false;
+    for (const entry of entries) {
+      const users = [entry.user_a, entry.user_b].filter(Boolean);
+      try {
+        const outcome = await accounts.closeRankedEntry(entry.id, users, refundProfiles);
+        if (outcome) { refunded++; progressed = true; }
+      } catch (err) {
+        // רישום אחד תקול לא חוסם את השאר; הוא יישאר פתוח לריצה הבאה
+        console.error('החזר דמי כניסה תקועים נכשל:', err.message);
+      }
+    }
+    if (!startup || !progressed) break;
   }
+  return { refunded };
 }
 
 function attachEconomyHooks(room) {
@@ -779,9 +919,13 @@ async function handleHello(ws, msg) {
     if (ws.readyState !== 1) return;
     const userId = user?.id || null;
     // בלי מסד נתונים אין חשבונות בכלל וגם אי אפשר ליצור דו־קרב דרך ה-API;
-    // האכיפה כאן חלה כשהחשבונות זמינים, כמו בבדיקה ובייצור.
-    if (room.game.mode === 'duel' && db.enabled() && !userId) {
+    // האכיפה כאן חלה כשהחשבונות זמינים, כמו בבדיקה ובייצור. חלה על כל
+    // מצב משחק, כולל board — אורח לא מצטרף כשחקן לשום חדר.
+    if (db.enabled() && !userId) {
       throw new Error(REGISTERED_ONLY);
+    }
+    if (room.game.cancelled) {
+      throw new Error('המשחק בוטל — היריב ביטל את החיפוש, אפשר לחפש יריב חדש');
     }
     if (room.rankedUsers && !room.rankedUsers.has(userId)) {
       throw new Error('רק המשתמשים ששובצו רשאים להצטרף למשחק המדורג');
@@ -830,8 +974,11 @@ heartbeat.unref();
 async function bootstrap() {
   await loadProgression;
   if (await db.init()) {
+    // בעלייה כל רישום פתוח תקוע מהתהליך הקודם ומוחזר מיד; אחר כך
+    // ריצה תקופתית מטפלת רק בישנים, בלי לגעת במשחקים פעילים.
+    await recoverStaleEntries({ startup: true })
+      .catch(err => console.error('שחזור דמי כניסה נכשל:', err.message));
     const recover = () => recoverStaleEntries().catch(err => console.error('שחזור דמי כניסה נכשל:', err.message));
-    await recover();
     setInterval(recover, 15 * 60 * 1000).unref();
   }
 }

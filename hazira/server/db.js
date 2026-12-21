@@ -48,6 +48,9 @@ const SCHEMA = `
   );
 
   CREATE INDEX IF NOT EXISTS duels_by_user ON duels (user_id, played_at DESC);
+  ALTER TABLE duels ADD COLUMN IF NOT EXISTS duel_key text;
+  ALTER TABLE duels ADD COLUMN IF NOT EXISTS reward jsonb;
+  CREATE UNIQUE INDEX IF NOT EXISTS duels_user_key ON duels (user_id, duel_key) WHERE duel_key IS NOT NULL;
   CREATE TABLE IF NOT EXISTS purchases (
     token      text PRIMARY KEY,
     user_id    uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,

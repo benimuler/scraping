@@ -46,6 +46,10 @@ class Matchmaker {
       const matchedAt = this.now();
       waiting.code = room.code;
       waiting.createdAt = matchedAt;
+      waiting.opponentCancelled = false;
+      if (room.game?.hooks) {
+        room.game.hooks.quickCancel = (_game, player) => this.cancelMatched(room.code, player?.userId);
+      }
       if (roomId) room.rankedUsers = new Set([waiting.userId, userId]);
       const ticket = randomUUID();
       this.tickets.set(ticket, { name, categoryId, roomId: roomId || null, userId, code: room.code, createdAt: matchedAt });
@@ -65,6 +69,7 @@ class Matchmaker {
     const waiting = [...this.tickets.values()]
       .filter((e) => !e.code && (e.roomId || null) === (entry.roomId || null)).length;
     return { status: 'waiting', waiting,
+      ...(entry.opponentCancelled ? { opponentCancelled: true, message: 'היריב ביטל את המשחק — מחפשים יריב חדש' } : {}),
       queueSeconds: Math.max(0, Math.floor((this.now() - entry.createdAt) / 1000)) };
   }
 
@@ -74,7 +79,47 @@ class Matchmaker {
     return this.queueInfo(ticket);
   }
 
+  /**
+   * ביטול של זוג שכבר שובץ אבל המשחק עוד לא התחיל: המבטל יוצא, היריב
+   * חוזר לתור (עם הודעה), והחדר נסגר. משחק שכבר התחיל לא מתבטל כאן —
+   * שם עזיבה היא הפסד טכני רגיל.
+   */
+  cancelMatched(code, cancellerUserId = null, cancellerTicket = null) {
+    const room = typeof this.rooms.get === 'function' ? this.rooms.get(code) : null;
+    const game = room?.game;
+    if (game && (game.phase !== 'lobby' || (game.series?.round || 0) > 0)) return false;
+    for (const [ticket, entry] of [...this.tickets]) {
+      if (entry.code !== code) continue;
+      if (ticket === cancellerTicket || (cancellerUserId && entry.userId === cancellerUserId)) {
+        this.tickets.delete(ticket);
+      } else {
+        entry.code = null;
+        entry.createdAt = this.now();
+        entry.opponentCancelled = true;
+      }
+    }
+    if (room) {
+      if (game && !game.cancelled) {
+        const by = cancellerUserId
+          ? [...game.players.values()].find((p) => p.userId === cancellerUserId)
+          : null;
+        game.cancelled = { reason: 'opponent-cancelled', byPlayerId: by?.id || null };
+      }
+      try { room.broadcastState?.(); } catch { /* הלקוח יגלה מהתור */ }
+      this.rooms.rooms?.delete?.(code);
+      if (game) game.dispose?.();
+      // נותנים ללקוח המחובר רגע לקבל את הודעת הביטול ולחזור לתור בעצמו
+      for (const ws of room.sockets || []) {
+        const t = setTimeout(() => { try { ws.close(); } catch { /* סגור */ } }, 5000);
+        t.unref?.();
+      }
+    }
+    return true;
+  }
+
   leave(ticket) {
+    const entry = this.tickets.get(ticket);
+    if (entry?.code) this.cancelMatched(entry.code, entry.userId, ticket);
     this.tickets.delete(ticket);
   }
 

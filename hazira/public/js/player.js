@@ -119,8 +119,13 @@ const refParam = (params.get('ref') || '').trim().toUpperCase();
 if (/^[A-Z0-9]{6,10}$/.test(refParam)) { try { localStorage.setItem('hazira:ref', refParam); } catch {} }
 const referralCode = () => { try { return localStorage.getItem('hazira:ref') || undefined; } catch { return undefined; } };
 if (urlCode || refParam) $('welcome-note').textContent = 'קיבלתם הזמנה למשחק. כדי להצטרף ולקבל את פרס ההזמנה צריך להירשם או להתחבר קודם — אין משחק כאורח.';
-if (refParam) fetch(`/api/referral/${encodeURIComponent(refParam)}`).then(r=>r.ok?r.json():null).then(out=>{
+const REFERRAL_WARNING = 'קוד ההזמנה לא תקין או לא נמצא, ולכן פרס ההזמנה לא יירשם. אפשר להירשם ולהמשיך לשחק כרגיל.';
+if (refParam && !/^[A-Z0-9]{6,10}$/.test(refParam)) {
+  $('welcome-note').textContent = REFERRAL_WARNING;
+  try { localStorage.removeItem('hazira:ref'); } catch {}
+} else if (refParam) fetch(`/api/referral/${encodeURIComponent(refParam)}`).then(r=>r.ok?r.json():null).then(out=>{
   if (out?.inviterName) $('welcome-note').textContent = `${out.inviterName} הזמין/ה אותך לדו קרב תמונות! הירשמו, סיימו משחק ראשון על גביעים, ושניכם תקבלו ${out.reward || 500} מטבעות.`;
+  else $('welcome-note').textContent = REFERRAL_WARNING;
 }).catch(()=>{});
 const quickMode = !friendMode;
 const stored = readStored();
@@ -534,19 +539,23 @@ let quickTimer = null;
 let quickJoin = null;
 let queueStartedAt = 0;
 let queueTick = null;
+let quickGeneration = 0; // ביטול פוסל תשובות poll שכבר יצאו לדרך
+let queueNotice = null;
 function renderQueue(out = {}) {
   const secs = Math.max(out.queueSeconds || 0, Math.floor((Date.now() - queueStartedAt) / 1000));
   $('queue-timer').textContent = `${Math.floor(secs/60)}:${String(secs%60).padStart(2,'0')}`;
   if (out.waiting) $('queue-count').textContent = String(out.waiting);
-  $('queue-hint').textContent = secs >= 20
+  if (out.opponentCancelled) queueNotice = out.message || 'היריב ביטל את המשחק — מחפשים יריב חדש';
+  $('queue-hint').textContent = queueNotice || (secs >= 20
     ? 'עדיין אין יריב בחדר הזה. אפשר להמתין, לבטל, או להזמין חבר עם קוד.'
-    : 'המשחק יתחיל כששחקן נוסף ייכנס לאותו חדר ושניכם תאשרו מוכנות.';
+    : 'המשחק יתחיל כששחקן נוסף ייכנס לאותו חדר ושניכם תאשרו מוכנות.');
   if (out.sameAccount && out.message) $('queue-hint').textContent = out.message;
 }
 
 async function startQuickMatch(name, categoryId) {
   if (!account) return showWelcomeError();
   quickJoin = { name, categoryId };
+  const generation = ++quickGeneration;
   $('join-error').hidden = true;
   try {
     const token = auth.getToken();
@@ -556,11 +565,12 @@ async function startQuickMatch(name, categoryId) {
       body: JSON.stringify({ name, categoryId: null, roomId: quickRoomId }),
     });
     const out = await res.json();
+    if (generation !== quickGeneration) return;
     if (!res.ok) throw new Error(out.error || 'לא הצלחתי להצטרף לתור');
+    quickTicket = out.ticket || null;
     if (out.status === 'matched') {
       return join({ code: out.code, name, categoryId, playerId: null });
     }
-    quickTicket = out.ticket;
     queueStartedAt = Date.now() - (out.queueSeconds || 0) * 1000;
     show('quickwait');
     renderQueue(out);
@@ -573,28 +583,37 @@ async function startQuickMatch(name, categoryId) {
 
 async function pollQuickMatch() {
   if (!quickTicket || !quickJoin) return;
+  const ticket = quickTicket;
+  const generation = quickGeneration;
   try {
-    const res = await fetch(`/api/quickmatch/${quickTicket}`);
+    const res = await fetch(`/api/quickmatch/${ticket}`);
+    if (generation !== quickGeneration || ticket !== quickTicket) return;
     if (res.status === 404) { toast('החיפוש פג — נסו שוב'); return cancelQuickMatch(false); }
     const out = await res.json();
+    if (generation !== quickGeneration || ticket !== quickTicket) return;
     renderQueue(out);
     if (out.status === 'matched') {
-      clearInterval(quickTimer);
+      clearInterval(quickTimer); clearInterval(queueTick); queueTick = null;
       quickTimer = null;
+      queueNotice = null;
       const { name, categoryId } = quickJoin;
-      quickTicket = null;
       join({ code: out.code, name, categoryId, playerId: null });
     }
   } catch { /* תקלה ברשת — הסבב הבא ינסה שוב */ }
 }
 
 async function cancelQuickMatch(notify = true) {
+  // ביטול גם אחרי שיבוץ: השרת מחזיר את היריב לתור וסוגר את החדר,
+  // והדור החדש פוסל תשובת poll מאוחרת שלא תחבר אותנו בכל זאת.
+  quickGeneration++;
   clearInterval(quickTimer); clearInterval(queueTick); queueTick = null;
   quickTimer = null;
-  if (quickTicket && notify) {
-    try { await fetch(`/api/quickmatch/${quickTicket}`, { method: 'DELETE' }); } catch { /* לא קריטי */ }
-  }
+  queueNotice = null;
+  const ticket = quickTicket;
   quickTicket = null;
+  if (ticket && notify) {
+    try { await fetch(`/api/quickmatch/${ticket}`, { method: 'DELETE' }); } catch { /* לא קריטי */ }
+  }
   show('join');
 }
 
@@ -667,6 +686,13 @@ function afterLogin(out) {
   $('f-name').value = account.displayName;
   if (friendMode && urlCode) loadFriendRoom(urlCode);
   show('join');
+  if (out.referralRecorded === true) {
+    try { localStorage.removeItem('hazira:ref'); } catch {}
+    toast('ההזמנה נרשמה — סיימו משחק ראשון על גביעים ושניכם תקבלו 500 מטבעות');
+  } else if (out.referralRecorded === false) {
+    try { localStorage.removeItem('hazira:ref'); } catch {}
+    toast(out.referralWarning || REFERRAL_WARNING);
+  }
 }
 
 // הצטרפות עם קוד: החדר והעלות נקבעו על ידי המזמין, אז נועלים את הבחירה.
@@ -817,8 +843,38 @@ function applyState(next) {
     if(next.duel?.activeId === me.id) sounds.play('turn');
     soundTurn = next.duel?.activeId;
   }
+  // הקטגוריה שנבחרה הייתה תפוסה/לא תקפה והשרת שיבץ אחרת: מודיעים
+  // במפורש, פעם אחת, במקום החלפה שקטה.
+  const reassigned = me.categoryReassigned;
+  if (reassigned) {
+    const key = `${next.code}:${me.id}:${reassigned.requestedId}->${reassigned.assignedId}`;
+    if (categoryNoticeShown !== key) {
+      categoryNoticeShown = key;
+      toast(reassigned.reason === 'taken'
+        ? `הקטגוריה ${reassigned.requestedName || ''} כבר תפוסה, שובצתם לקטגוריה ${reassigned.assignedName}`
+        : `הקטגוריה שנבחרה לא זמינה, שובצתם לקטגוריה ${reassigned.assignedName}`);
+    }
+  }
+  // היריב ביטל שיבוץ מהיר בלובי: לא נשארים תלויים בחדר מת — חוזרים
+  // אוטומטית לתור החיפוש (השרת כבר החזיר את הכרטיס שלנו לתור).
+  if (next.cancelled && next.cancelled.byPlayerId !== me.id) {
+    const key = `${next.code}:${next.cancelled.byPlayerId || ''}`;
+    if (cancelledHandledFor !== key) {
+      cancelledHandledFor = key;
+      toast('היריב ביטל את המשחק — מחפשים יריב חדש');
+      try { net?.close(); } catch {}
+      net = null;
+      writeStored({});
+      queueNotice = 'היריב ביטל את המשחק — מחפשים יריב חדש';
+      if (account && quickJoin) startQuickMatch(quickJoin.name, quickJoin.categoryId);
+      else show('join');
+    }
+    return;
+  }
   route();
 }
+let categoryNoticeShown = null;
+let cancelledHandledFor = null;
 
 function route() {
   if (state.mode === 'duel') return routeDuel();
@@ -1174,7 +1230,10 @@ const playerById = (id) => state.players.find((p) => p.id === id) || null;
 function renderWait() {
   show('wait');
   $('wait-name').textContent = me.name;
-  $('wait-cat').textContent = state.randomCategories ? 'קטגוריה אקראית בכל סיבוב' : me.category;
+  $('wait-cat').textContent = state.randomCategories ? 'קטגוריה אקראית בכל סיבוב'
+    : me.categoryReassigned
+      ? `${me.category} (שובצתם מחדש: ${me.categoryReassigned.reason === 'taken' ? 'הקטגוריה שבחרתם תפוסה' : 'הקטגוריה שבחרתם לא זמינה'})`
+      : me.category;
 
   const duelMode = state.mode === 'duel';
   const quickRoom = !!state.quick; // משחק חבר מציג הזמנה, אקראי לא
@@ -1634,7 +1693,9 @@ function renderSettlement(matchOver) {
   const mine = won ? st.winner : st.loser;
   const lines = [];
   if (mine.delta.coins) lines.push(`<div class="settle-line" dir="ltr">🪙 ${mine.delta.coins > 0 ? '+' : ''}${mine.delta.coins}</div>`);
-  if (mine.delta.trophies) lines.push(`<div class="settle-line" dir="ltr">🏆 ${mine.delta.trophies > 0 ? '+' : ''}${mine.delta.trophies}</div>`);
+  // גם דלתא 0 מוצגת: מפסיד עם יתרה נמוכה מההפסד הנקוב רואה את הירידה
+  // בפועל (אחרי רצפת האפס), לא מספר שלא ירד ממנו באמת.
+  if (mine.delta.trophies || !mine.delta.eventPoints) lines.push(`<div class="settle-line" dir="ltr">🏆 ${mine.delta.trophies > 0 ? '+' : ''}${mine.delta.trophies || 0}</div>`);
   if (mine.delta.eventPoints) lines.push(`<div class="settle-line" dir="ltr">⭐ +${mine.delta.eventPoints}</div>`);
   if (won && mine.streak >= 2) lines.push(`<div class="settle-line">🔥 רצף ${mine.streak}</div>`);
   if (won && mine.leagueAfter && mine.leagueBefore?.id !== mine.leagueAfter?.id) {
@@ -1752,6 +1813,7 @@ function scoreLocally(round, result) {
 async function scoreOnServer(round, result, box) {
   try {
     const out = await auth.submitDuel({
+      duelId: result.duelId,
       round,
       opponentName: opponent()?.name || null,
       categoryName: result.categoryName,
@@ -1796,20 +1858,43 @@ $('btn-rematch').addEventListener('click', (e) => {
 // בחירת קטגוריה שונה למשחק הבא: הרשימה נבנית פעם אחת לכל משחק שהוכרע,
 // כדי שהבחירה לא תתאפס בכל עדכון מצב
 let nextCatBuiltFor = null;
+let nextCatNoticeShown = null;
 function renderNextCategory(show, mineReady) {
   const field = $('next-cat-field');
-  field.hidden = !show || !allCategories.length || !!state.ranked || !!state.randomCategories;
+  // משחק חבר מדורג עדיין בוחר קטגוריות — רק שיבוץ אקראי (קטגוריות
+  // אקראיות בכל סיבוב) מסתיר את הבורר למשחק הבא.
+  field.hidden = !show || !allCategories.length || !!state.randomCategories;
   if (field.hidden) { nextCatBuiltFor = null; return; }
   const sel = $('next-cat');
   const key = `${state.code}:${state.history?.length ?? state.lastResult?.duelId}:${me.id}`;
-  const rivalCat = state.players.find((p) => p.id !== me.id)?.categoryId;
+  const rival = state.players.find((p) => p.id !== me.id);
+  const rivalCat = rival?.categoryId;
+  const rivalPending = rival ? state.pendingCategory?.[rival.id] : null;
   const mineNow = state.players.find((p) => p.id === me.id)?.categoryId;
   if (nextCatBuiltFor !== key) {
     nextCatBuiltFor = key;
+    nextCatNoticeShown = null;
     sel.innerHTML = allCategories
       .map((c) => `<option value="${c.id}" ${c.id === mineNow ? 'selected' : ''}>${esc(c.name)}${c.id === mineNow ? ' (הנוכחית)' : ''}</option>`).join('');
   }
-  for (const opt of sel.options) opt.disabled = opt.value === rivalCat;
+  const taken = new Set([rivalPending || rivalCat].filter(Boolean));
+  for (const opt of sel.options) opt.disabled = taken.has(opt.value);
+  const note = $('next-cat-note');
+  if (rivalPending) {
+    const rivalPendingName = allCategories.find((c) => c.id === rivalPending)?.name || rivalPending;
+    note.textContent = `היריב בחר למשחק הבא את הקטגוריה ${rivalPendingName}, ולכן היא לא זמינה לבחירה`;
+    note.hidden = false;
+    // הבחירה שלי נתפסה בינתיים על ידי היריב: מודיעים ומחזירים לנוכחית
+    if (!mineReady && sel.value === rivalPending) {
+      sel.value = mineNow;
+      if (nextCatNoticeShown !== rivalPending) {
+        nextCatNoticeShown = rivalPending;
+        toast(`הקטגוריה ${rivalPendingName} נתפסה על ידי היריב למשחק הבא, שובצתם חזרה לקטגוריה הנוכחית`);
+      }
+    }
+  } else {
+    note.hidden = true;
+  }
   sel.disabled = !!mineReady;
 }
 
