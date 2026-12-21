@@ -18,6 +18,7 @@ const accounts = require('./accounts');
 const economy = require('./economy');
 const billing = require('./billing');
 const referrals = require('./referrals');
+const features = require('./features');
 
 // לוגיקת הניסיון והגביעים משותפת לשרת ולטלפון.
 let progression = null;
@@ -238,6 +239,29 @@ app.get('/api/me/referral', withUser(async (req, res, user) => {
   const st = await referrals.status(user.id);
   res.json({ ...st, link: `${publicBase(req)}/?ref=${st.code}` });
 }));
+app.get('/api/me/features', withUser(async (_req, res, user) => {
+  const profile = await accountProfile(user);
+  let friendsOnline = [], friendBoard = [];
+  try {
+    const rows = await db.query(`SELECT DISTINCT u.display_name, (p.data->>'trophyPoints')::int AS trophies,
+      EXISTS (SELECT 1 FROM sessions s WHERE s.user_id=u.id AND s.last_seen > now() - interval '5 minutes') AS online
+      FROM referrals r JOIN users u ON u.id = CASE WHEN r.inviter_id=$1 THEN r.invitee_id ELSE r.inviter_id END
+      LEFT JOIN profiles p ON p.user_id=u.id WHERE r.inviter_id=$1 OR r.invitee_id=$1 ORDER BY trophies DESC NULLS LAST LIMIT 20`, [user.id]);
+    friendBoard = rows.rows.map(r => ({ name: r.display_name, trophies: r.trophies | 0, online: !!r.online }));
+    friendsOnline = friendBoard.filter(f => f.online).map(f => f.name);
+  } catch {}
+  const en = economy.energyState(profile);
+  res.json({ ...features.status(profile, { categories: content.list(), friendsOnline, energy: en.energy, energyMax: economy.ENERGY_MAX || 6 }), friendBoard });
+}));
+app.post('/api/me/missions/claim', withUser(async (req, res, user) => {
+  const out = await accounts.mutateProfile(user.id, (p) => ({ ...features.claimMission(p, String(req.body?.id || '')), profile: p }));
+  if (!out?.ok) return res.status(409).json({ error: 'המשימה עדיין לא הושלמה או כבר נאספה', reason: out?.reason });
+  res.json({ reward: out.reward, profile: economy.withEconomy(out.profile) });
+}));
+app.post('/api/me/tutorial-done', withUser(async (_req, res, user) => {
+  await accounts.mutateProfile(user.id, (p) => { p.tutorialDone = true; return { ok: true, profile: p }; });
+  res.json({ ok: true });
+}));
 
 // מחיקת חשבון לפי בקשת המשתמש עצמו (Play דורש נתיב מחיקה זמין).
 // פרס יומי: פעם ביום (שעון ישראל), נאכף בשרת בפעולה אטומית אחת.
@@ -290,9 +314,11 @@ app.post('/api/me/purchase', withUser(async (req, res, user) => {
     try { await billing.consume(productId, token); consumed = true; }
     catch { console.error('צריכת רכישה נכשלה; הלקוח ינסה שוב'); }
   }
+  let firstBonus = 0;
+  if (credited) { const b = await accounts.mutateProfile(user.id, (p) => ({ ok: true, bonus: features.firstPurchaseBonus(p), profile: p })); firstBonus = b?.bonus || 0; }
   const profile = await accounts.getProfile(user.id);
   const en = economy.energyState(profile);
-  res.json({ credited: !!credited, consumed, gems: profile?.gems | 0, gemsAdded: credited ? (pack.gems || 0) : 0, coins: profile?.coins | 0, amount: credited ? (pack.coins || 0) : 0, energyAdded: credited ? (pack.energy || 0) : 0, energy: en.energy, energyNextInMs: en.nextInMs });
+  res.json({ credited: !!credited, consumed, gems: profile?.gems | 0, gemsAdded: credited ? (pack.gems || 0) : 0, coins: profile?.coins | 0, amount: credited ? (pack.coins || 0) : 0, energyAdded: credited ? (pack.energy || 0) : 0, firstPurchaseBonusCoins: firstBonus, energy: en.energy, energyNextInMs: en.nextInMs });
 }));
 
 app.delete('/api/me', withUser(async (_req, res, user) => {
@@ -825,6 +851,9 @@ async function settleSeriesMatch(room, { winnerId, loserId }, attempt = 0) {
     }
     // משחק גביעים ראשון שהושלם מזכה בהפניה (פעם אחת, אידמפוטנטי)
     for (const uid of userIds) referrals.qualify(uid).catch(err => console.error('זיכוי הפניה נכשל:', err.message));
+    for (const [uid, won, delta] of [[winner.userId, true, result.winner.delta?.trophies || 0], [loser.userId, false, result.loser.delta?.trophies || 0]]) {
+      accounts.mutateProfile(uid, (p) => ({ ok: true, profile: p, ...features.applyMatch(p, { key: `match:${id}:${uid}`, won, friend: !!game.friend, categoryId: game.history?.at(-1)?.categoryId || null, categories: content.list(), trophyDelta: delta }) })).catch(() => {});
+    }
     game.settlement = {
       settled: true, roomId,
       winner: {

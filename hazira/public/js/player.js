@@ -635,7 +635,7 @@ async function bootstrap() {
     $('f-name').value = account.displayName;
     loadRankedRooms();
     recoverPurchases();
-    loadReferral();
+    loadReferral(); loadFeatures();
   }
 
   // חיבור חוזר אוטומטי לחדר השמור — רק כשאין בכתובת כוונה אחרת.
@@ -682,7 +682,7 @@ function afterLogin(out) {
   profile = out.profile || emptyProfile(out.user.displayName);
   loadRankedRooms();
   recoverPurchases();
-  loadReferral();
+  loadReferral(); loadFeatures();
   $('f-name').value = account.displayName;
   if (friendMode && urlCode) loadFriendRoom(urlCode);
   show('join');
@@ -783,6 +783,33 @@ $('auth-form').addEventListener('submit', async (e) => {
   }
 });
 
+let featuresState = null;
+async function loadFeatures() {
+  if (!account) return;
+  try {
+    const res = await fetch('/api/me/features', { headers: { authorization: `Bearer ${auth.getToken()}` } });
+    if (!res.ok) return;
+    featuresState = await res.json();
+    const f = featuresState, box = $('features-box');
+    const missions = f.missions.map(m => `<div class="mission"><span>${esc(m.nameHe)} · ${m.progress}/${m.target}</span>${m.claimed ? '<b>נאסף ✓</b>' : m.progress >= m.target ? `<button type="button" class="btn primary" data-mission="${m.id}">אספו ${m.reward} 🪙</button>` : `<span>${m.reward} 🪙</span>`}</div>`).join('');
+    const friends = f.friendBoard?.length ? `<div class="hint">חברים: ${f.friendBoard.map(x => `${x.online ? '🟢' : '⚪'} ${esc(x.name)} (${x.trophies}🏆)`).join(' · ')}</div>` : '';
+    box.innerHTML = `<div class="features-card">
+      ${f.notifications.map(n => `<div class="notice">🔔 ${esc(n.text)}</div>`).join('')}
+      <div><b>🏅 ליגה שבועית: ${esc(f.weekly.league.nameHe)}</b> · ${f.weekly.points} נק׳${f.weekly.next ? ` · עוד ${f.weekly.toNext} לליגת ${esc(f.weekly.next.nameHe)}` : ''}${f.weekly.promotionZone ? ' · אזור עלייה 🔥' : ''}${f.weekly.demotionRisk ? ' · סכנת ירידה ⚠️' : ''}</div>
+      <div>📅 קטגוריית היום: <b>${esc(f.categoryOfDay?.name || '')}</b> · ניצחון בה = +${f.categoryBonus} 🪙 ${f.categoryBonusClaimed ? '(נאסף היום ✓)' : ''}</div>
+      <div class="missions-title">🎯 משימות יומיות</div>${missions}${friends}</div>`;
+    box.hidden = false;
+    box.querySelectorAll('[data-mission]').forEach(b => b.addEventListener('click', async () => {
+      const r = await fetch('/api/me/missions/claim', { method: 'POST', headers: { authorization: `Bearer ${auth.getToken()}`, 'content-type': 'application/json' }, body: JSON.stringify({ id: b.dataset.mission }) });
+      if (r.ok) { toast('הפרס נוסף ליתרה 🎁'); loadFeatures(); }
+    }));
+    if (!f.tutorialDone && !localStorage.getItem('hazira:tutorial')) {
+      localStorage.setItem('hazira:tutorial', '1');
+      toast('איך משחקים? בחרו חדר, תמונה תופיע — אמרו את התשובה בקול או הקלידו. ראשון לשני ניצחונות לוקח גביעים!', 8000);
+      fetch('/api/me/tutorial-done', { method: 'POST', headers: { authorization: `Bearer ${auth.getToken()}` } }).catch(() => {});
+    }
+  } catch {}
+}
 let referralState = null;
 async function loadReferral() {
   try {
@@ -986,7 +1013,7 @@ function renderStore() {
     { id:'gems_100', gems:100, priceIls:3.5 }, { id:'gems_550', gems:550, priceIls:14.9 },
     { id:'gems_1200', gems:1200, priceIls:29.9 }, { id:'gems_2800', gems:2800, priceIls:59.9 }])].sort((a,b)=>a.gems-b.gems);
   const canBuy = !!economyConfig.billing?.enabled && 'getDigitalGoodsService' in window;
-  const crystals = `<h3 class="store-sec">קריסטלים בתשלום</h3><div class="store-grid crystal-grid">${packs.map((pk) => `
+  const crystals = `${featuresState?.firstPurchaseBonusAvailable ? `<div class="notice">🎁 חבילת רכישה ראשונה: כל חבילת קריסטלים + ${featuresState.firstPurchaseBonusCoins.toLocaleString('he-IL')} מטבעות בונוס!</div>` : ''}<h3 class="store-sec">קריסטלים בתשלום</h3><div class="store-grid crystal-grid">${packs.map((pk) => `
     <button type="button" class="store-item crystal-pack" data-pack="${esc(pk.id)}" ${canBuy ? '' : 'disabled'}>
       ${pk.id === 'gems_2800' ? '<span class="best-value">הכי משתלם</span>' : pk.id === 'gems_1200' ? '<span class="best-value popular">הכי פופולרי</span>' : ''}
       <span class="amt">${pk.gems}</span><span class="ico">${ICON.gem}</span>
@@ -1723,6 +1750,11 @@ async function refreshEconomyProfile() {
  * הקיפול קורה פעם אחת לכל דו־קרב — רינדור חוזר של אותו מסך לא יספור שוב.
  */
 function renderReward(result) {
+  const shareBtn = $('share-result');
+  if (shareBtn && result) { shareBtn.hidden = result.winnerId !== me.id; shareBtn.onclick = () => {
+    const text = `🏆 ניצחתי בדו קרב תמונות בקטגוריית ${result.categoryName || ''}! בואו לשחק נגדי: ${location.origin}/`;
+    open(`https://wa.me/?text=${encodeURIComponent(text)}`, '_blank');
+  }; }
   const box = $('reward');
   if (!result || !result.perPlayer?.[me.id]) { box.hidden = true; return; }
   box.hidden = false;
