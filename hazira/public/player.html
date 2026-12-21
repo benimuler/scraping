@@ -14,7 +14,7 @@
 </head>
 <body>
 <div class="flash" id="flash"></div>
-<button id="sound-toggle" type="button" class="chip sound-toggle" aria-label="השתקת צלילים">🔊</button>
+<button id="sound-toggle" type="button" class="chip sound-toggle" aria-label="השתקת צלילים" aria-pressed="true"><span aria-hidden="true">🔊</span><span class="sound-label">צלילים</span></button>
 
 <main class="phone">
   <!-- סרגל התקדמות: נוכח במסכים שאינם דו־קרב -->
@@ -42,6 +42,8 @@
   <!-- רק רשומים יכולים לשחק -->
   <section class="screen center" id="s-welcome" hidden>
     <div class="logo">דו קרב <span>תמונות</span></div>
+    <div class="welcome-art" aria-hidden="true"><span class="wa-card wa-a">🏆</span><span class="wa-vs">נגד</span><span class="wa-card wa-b">⚡</span></div>
+    <p class="welcome-tag">שני שחקנים, תמונה אחת, מי אומר ראשון מה רואים?</p>
     <h1 class="welcome-title">הרשמה למשחק</h1>
     <p class="muted welcome-note" id="welcome-note">רק משתמשים רשומים יכולים לשחק ולהזמין חברים. ההתקדמות נשמרת בין מכשירים ונכנסת לטבלת השיאים.</p>
     <div class="decide-buttons action-stack">
@@ -59,27 +61,35 @@
       <button class="btn ghost back" id="auth-back" type="button">→ חזרה</button>
       <h2 id="auth-title">הרשמה</h2>
     </div>
-    <form id="auth-form" class="card">
+    <form id="auth-form" class="card" novalidate>
       <div id="g-box" hidden>
         <div id="g-btn" style="display:flex;justify-content:center"></div>
         <p class="hint" style="text-align:center;margin:10px 0">או עם מייל</p>
       </div>
       <div class="field" id="email-field">
         <label for="a-email">מייל</label>
-        <input id="a-email" type="email" inputmode="email" autocomplete="email" dir="ltr" maxlength="254">
+        <input id="a-email" type="email" inputmode="email" autocomplete="email" dir="ltr" maxlength="254" aria-describedby="a-email-error">
+        <p class="field-error" id="a-email-error" role="alert" hidden></p>
       </div>
       <div class="field">
         <label for="a-user" id="a-user-label">שם משתמש</label>
-        <input id="a-user" autocomplete="username" maxlength="254" required>
+        <input id="a-user" autocomplete="username" maxlength="254" required aria-describedby="a-user-hint a-user-error">
         <p class="hint" id="a-user-hint">3 עד 20 תווים: אותיות, ספרות, נקודה, מקף או קו תחתון</p>
+        <p class="field-error" id="a-user-error" role="alert" hidden></p>
       </div>
       <div class="field">
         <label for="a-pass">סיסמה</label>
-        <input id="a-pass" type="password" autocomplete="current-password" minlength="8" required>
+        <div class="pass-wrap">
+          <input id="a-pass" type="password" autocomplete="current-password" minlength="8" required aria-describedby="a-pass-hint a-pass-error">
+          <button class="btn ghost pass-toggle" type="button" id="pass-toggle" aria-label="הצגת סיסמה" aria-pressed="false">הצגה</button>
+        </div>
         <p class="hint" id="a-pass-hint">לפחות 8 תווים</p>
+        <p class="field-error" id="a-pass-error" role="alert" hidden></p>
       </div>
-      <button class="btn primary block lg" type="submit" id="auth-submit">הרשמה</button>
-      <div class="error" id="auth-error" hidden></div>
+      <button class="btn primary block lg" type="submit" id="auth-submit" disabled>הרשמה</button>
+      <div class="error" id="auth-error" role="alert" hidden></div>
+      <p class="auth-switch"><span id="auth-switch-note">כבר יש חשבון?</span> <button class="linklike" type="button" id="auth-switch">כניסה</button></p>
+      <p class="hint auth-legal">בהמשך אתם מסכימים ל<a href="/privacy.html">מדיניות הפרטיות</a> ולמחיקת חשבון בכל עת מהפרופיל.</p>
     </form>
   </section>
 

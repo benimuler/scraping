@@ -13,7 +13,7 @@ const $ = (id) => document.getElementById(id);
 const sounds = createSounds();
 const soundButton = $('sound-toggle');
 function updateSoundButton() {
-  soundButton.textContent = sounds.enabled ? '🔊' : '🔇';
+  soundButton.innerHTML = `<span aria-hidden="true">${sounds.enabled ? '🔊' : '🔇'}</span><span class="sound-label">צלילים ${sounds.enabled ? 'פעילים' : 'כבויים'}</span>`;
   soundButton.setAttribute('aria-label', sounds.enabled ? 'השתקת צלילים' : 'הפעלת צלילים');
   soundButton.setAttribute('aria-pressed', String(sounds.enabled));
 }
@@ -650,7 +650,10 @@ function openAuth(mode) {
   $('a-user-hint').hidden = !reg;
   $('a-user').maxLength = reg ? 20 : 254;
   $('a-user-label').textContent = reg ? 'שם משתמש' : 'שם משתמש או מייל';
+  $('auth-switch-note').textContent = reg ? 'כבר יש חשבון?' : 'עוד אין חשבון?';
+  $('auth-switch').textContent = reg ? 'כניסה' : 'הרשמה';
   $('auth-error').hidden = true;
+  validateAuth(false);
   show('auth');
   setupGoogle();
 }
@@ -705,8 +708,36 @@ async function setupGoogle() {
   } catch { /* בלי גוגל נשארים עם מייל */ }
 }
 
+function fieldError(id, msg) {
+  const el = $(id); el.textContent = msg || ''; el.hidden = !msg;
+  return !msg;
+}
+function validateAuth(showErrors = true) {
+  const reg = authMode === 'register';
+  const email = $('a-email').value.trim(), user = $('a-user').value.trim(), pass = $('a-pass').value;
+  let ok = true;
+  if (reg) ok = fieldError('a-email-error', showErrors && email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ? 'כתובת המייל לא תקינה' : '') && ok;
+  const userBad = reg ? !/^[A-Za-z0-9._-]{3,20}$/.test(user) : user.length < 3;
+  ok = fieldError('a-user-error', showErrors && user && userBad ? (reg ? 'שם משתמש: 3 עד 20 תווים באנגלית, ספרות, נקודה, מקף או קו תחתון' : 'הזינו שם משתמש או מייל') : '') && ok;
+  ok = fieldError('a-pass-error', showErrors && pass && pass.length < 8 ? 'הסיסמה חייבת להכיל לפחות 8 תווים' : '') && ok;
+  const complete = (!reg || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) && !userBad && pass.length >= 8;
+  $('auth-submit').disabled = !complete;
+  return complete;
+}
+for (const id of ['a-email', 'a-user', 'a-pass']) $(id).addEventListener('input', () => validateAuth(true));
+$('pass-toggle').addEventListener('click', () => {
+  const input = $('a-pass'), showPass = input.type === 'password';
+  input.type = showPass ? 'text' : 'password';
+  $('pass-toggle').textContent = showPass ? 'הסתרה' : 'הצגה';
+  $('pass-toggle').setAttribute('aria-pressed', String(showPass));
+  $('pass-toggle').setAttribute('aria-label', showPass ? 'הסתרת סיסמה' : 'הצגת סיסמה');
+  input.focus();
+});
+$('auth-switch').addEventListener('click', () => openAuth(authMode === 'register' ? 'login' : 'register'));
+
 $('auth-form').addEventListener('submit', async (e) => {
   e.preventDefault();
+  if (!validateAuth(true)) return;
   const submit = $('auth-submit');
   const username = $('a-user').value.trim();
   const email = $('a-email').value.trim();
@@ -722,7 +753,7 @@ $('auth-form').addEventListener('submit', async (e) => {
     $('auth-error').textContent = err.message;
     $('auth-error').hidden = false;
   } finally {
-    submit.disabled = false;
+    validateAuth(false);
   }
 });
 

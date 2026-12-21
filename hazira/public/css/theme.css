@@ -178,3 +178,20 @@ label{font-weight:700;color:#e6defc}
 #s-welcome,#s-loading{gap:18px}
 #s-welcome .logo,#s-loading .logo{font-size:2.7rem}
 .welcome-title{font-size:1.8rem;font-weight:900}
+/* סבב שיפורים 2 */
+.sound-toggle{display:flex;align-items:center;gap:6px;padding:8px 12px;background:#171d33;color:#fff;border:1px solid #ffffff55;box-shadow:0 8px 24px #0008;font-weight:700}
+.welcome-art{display:flex;align-items:center;justify-content:center;gap:14px;margin:18px 0 8px}
+.wa-card{font-size:44px;width:92px;height:92px;display:grid;place-items:center;border-radius:24px;background:linear-gradient(145deg,#2b3560,#171d33);border:1px solid #ffffff33;box-shadow:0 16px 36px #0009;transform:rotate(-4deg)}
+.wa-b{transform:rotate(4deg)}
+.wa-vs{font-weight:900;color:#ffd23f}
+.welcome-tag{font-size:18px;font-weight:700;text-align:center;margin:6px 12px 14px}
+.field-error{color:#ff8fa3;font-size:14px;font-weight:700;margin:6px 2px 0}
+.pass-wrap{display:flex;gap:8px}.pass-wrap input{flex:1;min-width:0}
+.pass-toggle{min-height:48px;white-space:nowrap}
+.auth-switch{text-align:center;margin:14px 0 4px}
+.linklike{background:none;border:0;color:#ffd23f;font:inherit;font-weight:900;text-decoration:underline;cursor:pointer;min-height:44px;padding:6px}
+.auth-legal{text-align:center}.auth-legal a{color:#9fd8ff}
+.btn:disabled{opacity:.45;cursor:not-allowed;filter:saturate(.5)}
+.btn:active:not(:disabled),.bottom-nav button:active,.chip:active{transform:scale(.97)}
+.bottom-nav button:focus-visible,.btn:focus-visible,.chip:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid #ffd23f;outline-offset:2px}
+@media (max-width:380px){.wa-card{width:76px;height:76px;font-size:36px}.sound-label{font-size:13px}}
