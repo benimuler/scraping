@@ -586,7 +586,8 @@ async function pollQuickMatch() {
   const ticket = quickTicket;
   const generation = quickGeneration;
   try {
-    const res = await fetch(`/api/quickmatch/${ticket}`);
+    const token = auth.getToken();
+    const res = await fetch(`/api/quickmatch/${ticket}`, { headers: token ? { authorization: `Bearer ${token}` } : {} });
     if (generation !== quickGeneration || ticket !== quickTicket) return;
     if (res.status === 404) { toast('החיפוש פג — נסו שוב'); return cancelQuickMatch(false); }
     const out = await res.json();
@@ -612,7 +613,7 @@ async function cancelQuickMatch(notify = true) {
   const ticket = quickTicket;
   quickTicket = null;
   if (ticket && notify) {
-    try { await fetch(`/api/quickmatch/${ticket}`, { method: 'DELETE' }); } catch { /* לא קריטי */ }
+    try { const token = auth.getToken(); await fetch(`/api/quickmatch/${ticket}`, { method: 'DELETE', headers: token ? { authorization: `Bearer ${token}` } : {} }); } catch { /* לא קריטי */ }
   }
   show('join');
 }
@@ -698,7 +699,7 @@ function afterLogin(out) {
 // הצטרפות עם קוד: החדר והעלות נקבעו על ידי המזמין, אז נועלים את הבחירה.
 async function loadFriendRoom(code) {
   try {
-    const res = await fetch(`/api/rooms/${encodeURIComponent(code)}`);
+    const token = auth.getToken(); const res = await fetch(`/api/rooms/${encodeURIComponent(code)}`, { headers: token ? { authorization: `Bearer ${token}` } : {} });
     if (!res.ok) return;
     const out = await res.json();
     if (out.ranked?.roomId) {
@@ -1296,7 +1297,7 @@ function renderInvite() {
 
   // הקישור מגיע מהשרת ולא מ-location, כי מאחורי מנהרה או שרת מתארח
   // הכתובת שהיריב צריך אינה בהכרח זו שפתוחה אצלי
-  fetch(`/api/rooms/${state.code}`)
+  fetch(`/api/rooms/${state.code}`, { headers: auth.getToken() ? { authorization: `Bearer ${auth.getToken()}` } : {} })
     .then((r) => r.json())
     .then(({ joinUrl }) => {
       inviteUrl = joinUrl || `${location.origin}/player.html?code=${state.code}`;
@@ -1307,7 +1308,7 @@ function renderInvite() {
       $('invite-link').textContent = inviteUrl;
     });
 
-  fetch(`/api/rooms/${state.code}/qr.svg`)
+  fetch(`/api/rooms/${state.code}/qr.svg`, { headers: auth.getToken() ? { authorization: `Bearer ${auth.getToken()}` } : {} })
     .then((r) => r.text())
     .then((svg) => { $('invite-qr').innerHTML = svg; })
     .catch(() => { inviteDrawn = false; });
@@ -1443,7 +1444,7 @@ function renderWatch() {
   renderMiniBoard($('watch-board'));
 
   $('watch-clocks').innerHTML = state.duel ? [state.duel.challengerId, state.duel.defenderId].map((id) => `
-    <div><span>${playerById(id)?.name}</span><span class="clock" data-clock="${id}">--.-</span></div>`).join('') : '';
+    <div><span>${esc(playerById(id)?.name || '')}</span><span class="clock" data-clock="${id}">--.-</span></div>`).join('') : '';
 }
 
 // ------------------------------------------------------------ בחירת יריב

@@ -85,11 +85,12 @@ app.use(express.json({ limit: '32kb' }));
 // הגבלות קצב: כניסה/הרשמה נגד ניחוש סיסמאות ויצירת חשבונות המונית,
 // רכישות וחדרים נגד הצפה, בדיקת קודים נגד סריקת קודי חדר/הזמנה.
 const authLimiter = createLimiter({ limit: 30, windowMs: 15 * 60 * 1000, keyOf: ipAndId('username') });
-const registerLimiter = createLimiter({ limit: 200, windowMs: 60 * 60 * 1000, keyOf: ipOf });
+const registerLimiter = createLimiter({ limit: 100, windowMs: 60 * 60 * 1000, keyOf: ipOf });
+const authIpLimiter = createLimiter({ limit: 100, windowMs: 15 * 60 * 1000, keyOf: ipOf });
 const googleLimiter = createLimiter({ limit: 100, windowMs: 15 * 60 * 1000, keyOf: ipOf });
 const purchaseLimiter = createLimiter({ limit: 60, windowMs: 15 * 60 * 1000, keyOf: ipOf });
-const roomLimiter = createLimiter({ limit: 600, windowMs: 15 * 60 * 1000, keyOf: ipOf });
-const codeLimiter = createLimiter({ limit: 600, windowMs: 15 * 60 * 1000, keyOf: ipOf });
+const roomLimiter = createLimiter({ limit: 120, windowMs: 15 * 60 * 1000, keyOf: ipOf });
+const codeLimiter = createLimiter({ limit: 120, windowMs: 15 * 60 * 1000, keyOf: ipOf });
 // תמונות המשחק המאוחסנות אצלנו (במקום hotlinking לוויקימדיה) — שמות מגובבי
 // תוכן, אז אפשר לשמור במטמון הדפדפן לתמיד. לפני הסטטי הכללי כדי שיתפוס קודם.
 app.use('/img', express.static(path.join(PUBLIC_DIR, 'img'), { maxAge: '30d', immutable: true }));
@@ -257,7 +258,7 @@ app.post('/api/auth/register', registerLimiter, guarded(async (req, res) => {
   res.json({ token, user, profile, ...referral });
 }));
 
-app.post('/api/auth/login', authLimiter, guarded(async (req, res) => {
+app.post('/api/auth/login', authIpLimiter, authLimiter, guarded(async (req, res) => {
   const user = await accounts.login(req.body || {});
   const token = await accounts.createSession(user.id);
   const profile = await accountProfile(user);
@@ -321,7 +322,7 @@ app.post('/api/me/daily', withUser(async (_req, res, user) => {
 app.post('/api/me/store/buy', withUser(async (req, res, user) => {
   await accounts.grantWelcomeOnce(user.id, economy.WELCOME_COINS);
   const itemId = String(req.body?.itemId || '');
-  if (!economy.STORE[itemId]) return res.status(400).json({ error: 'פריט לא מוכר' });
+  if (!Object.hasOwn(economy.STORE, itemId)) return res.status(400).json({ error: 'פריט לא מוכר' });
   const out = await accounts.mutateProfile(user.id, (p) => economy.buyItem(p, itemId));
   if (!out) return res.status(404).json({ error: 'אין פרופיל' });
   if (!out.ok) {
@@ -356,7 +357,10 @@ app.post('/api/me/purchase', purchaseLimiter, withUser(async (req, res, user) =>
   let consumed = check.consumed;
   if (!consumed) {
     try { await billing.consume(productId, token); consumed = true; }
-    catch { console.error('צריכת רכישה נכשלה; הלקוח ינסה שוב'); }
+    catch {
+      console.error('צריכת רכישה נכשלה; מאשרים כדי שלא תוחזר אחרי 3 ימים');
+      if (!check.acknowledged) await billing.acknowledge(productId, token).catch(() => {});
+    }
   }
   let firstBonus = 0;
   if (credited) { const b = await accounts.mutateProfile(user.id, (p) => ({ ok: true, bonus: features.firstPurchaseBonus(p), profile: p })); firstBonus = b?.bonus || 0; }
@@ -455,26 +459,14 @@ async function recordRoundOnce(user, rawRound, { opponentName = null, categoryNa
  * מקפל דו־קרב לפרופיל בצד השרת. ההכרעה נעשית כאן ולא בטלפון, כדי שטבלת
  * השיאים לא תיבנה על מספרים שהלקוח שלח על עצמו.
  */
-const DUEL_REPORT_COOLDOWN_MS = Number(process.env.DUEL_REPORT_COOLDOWN_MS ?? 4000);
-const lastDuelReport = new Map();
 app.post('/api/me/duel', withUser(async (req, res, user) => {
+  // תוצאות נרשמות רק בשרת מהמשחק עצמו. דיווח לקוח אינו יוצר XP/היסטוריה;
+  // הוא רק מחזיר את התגמול המקורי של סיבוב שכבר נרשם בשרת.
   const duelKey = duelKeyOf(req.body?.duelId ?? req.body?.round?.duelId);
-  if (duelKey === false) return res.status(400).json({ error: 'מזהה דו־קרב לא תקין' });
-  // דיווח חוזר על סיבוב שכבר נרשם (למשל בסליקת השרת) אינו ניפוח:
-  // מחזירים את התגמול המקורי בלי לגעת ב-XP או בהיסטוריה שוב.
-  if (duelKey && await accounts.findDuel(user.id, duelKey)) {
-    const outcome = await recordRoundOnce(user, req.body?.round, {
-      opponentName: req.body?.opponentName, categoryName: req.body?.categoryName, duelKey,
-    });
-    if (!outcome) return res.status(404).json({ error: 'אין פרופיל' });
-    return res.json(outcome);
+  if (!duelKey) return res.status(400).json({ error: 'מזהה דו־קרב לא תקין' });
+  if (!await accounts.findDuel(user.id, duelKey)) {
+    return res.status(403).json({ error: 'הסיבוב לא נרשם בשרת' });
   }
-  // דו־קרב נמשך יותר מכמה שניות: דיווחים בקצב מהיר הם ניפוח ניסיון
-  const nowMs = Date.now();
-  if (nowMs - (lastDuelReport.get(user.id) || 0) < DUEL_REPORT_COOLDOWN_MS) {
-    return res.status(429).json({ error: 'דיווח דו־קרב מהיר מדי' });
-  }
-  lastDuelReport.set(user.id, nowMs);
   const outcome = await recordRoundOnce(user, req.body?.round, {
     opponentName: req.body?.opponentName, categoryName: req.body?.categoryName, duelKey,
   });
@@ -511,7 +503,7 @@ async function requireRegistered(req, res) {
 
 /** בודק חדר מדורג: קיים, פתוח, לא נעול, ויתרה שמכסה כניסה. מחזיר הודעת שגיאה או null. */
 async function roomEntryError(user, roomId, { allowEvent = true } = {}) {
-  const room = economy.ROOMS[roomId];
+  const room = Object.hasOwn(economy.ROOMS, roomId) ? economy.ROOMS[roomId] : null;
   if (!room) return [400, 'חדר לא מוכר'];
   if (room.event && !allowEvent) return [400, 'משחק חבר מתקיים בחדר גביעים, לא באירוע'];
   if (!economy.roomAvailable(roomId)) return [409, room.event ? 'האירוע סגור כרגע' : 'החדר סגור כרגע'];
@@ -535,8 +527,6 @@ async function roomEntryError(user, roomId, { allowEvent = true } = {}) {
 // משחק אקראי (המסך הראשי): שיבוץ מול יריב אקראי בחדר מדורג.
 // רק רשומים, ואין יותר משחק חינם בלי חדר.
 app.post('/api/quickmatch', roomLimiter, async (req, res) => {
-  const name = String(req.body?.name || '').slice(0, 24).trim();
-  if (!name) return res.status(400).json({ error: 'חסר שם' });
   const roomId = req.body?.roomId || null;
   if (!roomId) return res.status(400).json({ error: 'בחרו חדר למשחק' });
   try {
@@ -545,21 +535,30 @@ app.post('/api/quickmatch', roomLimiter, async (req, res) => {
     const err = await roomEntryError(user, roomId);
     if (err) return res.status(err[0]).json({ error: err[1] });
     // במדורג הקטגוריה אקראית לכל סיבוב; בחירה של השחקן לא נשמרת
-    return res.json(matchmaker.join({ name, categoryId: null, roomId, userId: user.id }));
+    return res.json(matchmaker.join({ name: user.displayName, categoryId: null, roomId, userId: user.id }));
   } catch (err) {
     return sendError(res, err);
   }
 });
 
-app.get('/api/quickmatch/:ticket', (req, res) => {
-  const out = matchmaker.status(req.params.ticket);
-  if (!out) return res.status(404).json({ error: 'הכרטיס לא נמצא או שפג תוקפו' });
-  res.json(out);
+app.get('/api/quickmatch/:ticket', roomLimiter, async (req, res) => {
+  try {
+    const user = await requireRegistered(req, res); if (!user) return;
+    const entry = matchmaker.tickets.get(req.params.ticket);
+    if (!entry || entry.userId !== user.id) return res.status(404).json({ error: 'הכרטיס לא נמצא או שפג תוקפו' });
+    const out = matchmaker.status(req.params.ticket);
+    if (!out) return res.status(404).json({ error: 'הכרטיס לא נמצא או שפג תוקפו' });
+    res.json(out);
+  } catch (err) { return sendError(res, err); }
 });
 
-app.delete('/api/quickmatch/:ticket', (req, res) => {
-  matchmaker.leave(req.params.ticket);
-  res.json({ ok: true });
+app.delete('/api/quickmatch/:ticket', roomLimiter, async (req, res) => {
+  try {
+    const user = await requireRegistered(req, res); if (!user) return;
+    const entry = matchmaker.tickets.get(req.params.ticket);
+    if (entry && entry.userId === user.id) matchmaker.leave(req.params.ticket);
+    res.json({ ok: true });
+  } catch (err) { return sendError(res, err); }
 });
 
 const LOCAL_HOST = /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i;
@@ -623,7 +622,10 @@ app.post('/api/rooms', roomLimiter, async (req, res) => {
       // כשהחשבונות זמינים, כמו בהצטרפות ב-WebSocket.
       const user = db.enabled() ? await requireRegistered(req, res) : null;
       if (db.enabled() && !user) return;
-      const room = rooms.create({ ...config, ranked: null, quick: false });
+      const clamp = (v, lo, hi, dflt) => Number.isFinite(Number(v)) ? Math.min(hi, Math.max(lo, Math.floor(Number(v)))) : dflt;
+      const room = rooms.create({ mode: 'board', ranked: null, quick: false,
+        clockMs: clamp(config.clockMs, 1000, 120000, 45000),
+        gridSize: clamp(config.gridSize, 4, 9, undefined) });
       room.hostUserId = user?.id || null;
       return res.json({ code: room.code, joinUrl: joinUrl(room.code, req) });
     } catch (err) {
@@ -649,30 +651,38 @@ app.post('/api/rooms', roomLimiter, async (req, res) => {
   }
 });
 
-app.get('/api/rooms/:code', codeLimiter, (req, res) => {
-  const room = rooms.get(req.params.code);
-  if (!room) return res.status(404).json({ error: 'חדר לא נמצא' });
-  res.json({
-    code: room.code,
-    phase: room.game.phase,
-    players: room.game.players.size,
-    ranked: room.game.ranked,
-    friend: !!room.game.friend,
-    joinUrl: joinUrl(room.code, req),
-  });
+const roomParticipant = (room, userId) => !db.enabled() || (!!userId && (room.hostUserId === userId
+  || room.rankedUsers?.has(userId)
+  || [...room.game.players.values()].some((p) => p.userId === userId)));
+app.get('/api/rooms/:code', codeLimiter, async (req, res) => {
+  try {
+    if (db.enabled()) { const user = await requireRegistered(req, res); if (!user) return; }
+    const room = rooms.get(req.params.code);
+    if (!room) return res.status(404).json({ error: 'חדר לא נמצא' });
+    res.json({
+      code: room.code, phase: room.game.phase, players: room.game.players.size,
+      ranked: room.game.ranked, friend: !!room.game.friend, joinUrl: joinUrl(room.code, req),
+    });
+  } catch (err) { return sendError(res, err); }
 });
 
 app.get('/api/rooms/:code/qr.svg', codeLimiter, async (req, res) => {
-  const room = rooms.get(req.params.code);
-  if (!room) return res.status(404).end();
-  const svg = await QRCode.toString(joinUrl(room.code, req), { type: 'svg', margin: 1, width: 320 });
-  res.type('image/svg+xml').send(svg);
+  try {
+    const user = db.enabled() ? await requireRegistered(req, res) : { id: null }; if (!user) return;
+    const room = rooms.get(req.params.code);
+    if (!room || !roomParticipant(room, user.id)) return res.status(404).end();
+    const svg = await QRCode.toString(joinUrl(room.code, req), { type: 'svg', margin: 1, width: 320 });
+    res.type('image/svg+xml').send(svg);
+  } catch (err) { return sendError(res, err); }
 });
 
-app.get('/api/rooms/:code/report', codeLimiter, (req, res) => {
-  const room = rooms.get(req.params.code);
-  if (!room) return res.status(404).json({ error: 'חדר לא נמצא' });
-  res.json(room.game.report());
+app.get('/api/rooms/:code/report', codeLimiter, async (req, res) => {
+  try {
+    const user = db.enabled() ? await requireRegistered(req, res) : { id: null }; if (!user) return;
+    const room = rooms.get(req.params.code);
+    if (!room || !roomParticipant(room, user.id)) return res.status(404).json({ error: 'חדר לא נמצא' });
+    res.json(room.game.report());
+  } catch (err) { return sendError(res, err); }
 });
 
 // בקשה פגומה (למשל JSON שבור) מקבלת תשובת JSON קצרה ולא דף שגיאה עם נתיבי קבצים
@@ -739,9 +749,10 @@ const ACTIONS = {
 };
 const PLAYER_ONLY = new Set(['resume', 'challenge', 'pass', 'decide', 'answer', 'speech', 'rematch', 'newmatch', 'surrender', 'leave']);
 // start בדו־קרב רק ממתמודד; במצב לוח מסך הלוח (המארח) מתחיל.
-const startAllowed = (room, ws) => room.game.mode === 'duel' ? !!ws.playerId : true;
+const startAllowed = (room, ws) => room.game.mode === 'duel' ? !!ws.playerId : !!ws.isBoardHost;
 
 wss.on('connection', (ws) => {
+  if (wss.clients.size > 2000) { ws.close(1013, 'server busy'); return; }
   ws.isAlive = true;
   ws.on('pong', () => { ws.isAlive = true; });
   ws.msgWindowStart = Date.now();
@@ -1025,22 +1036,15 @@ function attachEconomyHooks(room) {
 async function handleHello(ws, msg) {
   const room = rooms.get(msg.code);
   if (!room) return send(ws, { t: 'error', message: 'קוד חדר לא נמצא', fatal: true });
+  const user = db.enabled() && typeof msg.token === 'string'
+    ? await accounts.userForToken(msg.token) : null;
+  if (ws.readyState !== 1) return;
+  const userId = user?.id || null;
+  if (db.enabled() && !userId) throw new Error(REGISTERED_ONLY);
+  if (room.game.cancelled) throw new Error('המשחק בוטל — היריב ביטל את החיפוש, אפשר לחפש יריב חדש');
 
   if (msg.role === 'player') {
     const oldPlayer = msg.playerId ? room.game.players.get(msg.playerId) : null;
-    const user = db.enabled() && typeof msg.token === 'string'
-      ? await accounts.userForToken(msg.token) : null;
-    if (ws.readyState !== 1) return;
-    const userId = user?.id || null;
-    // בלי מסד נתונים אין חשבונות בכלל וגם אי אפשר ליצור דו־קרב דרך ה-API;
-    // האכיפה כאן חלה כשהחשבונות זמינים, כמו בבדיקה ובייצור. חלה על כל
-    // מצב משחק, כולל board — אורח לא מצטרף כשחקן לשום חדר.
-    if (db.enabled() && !userId) {
-      throw new Error(REGISTERED_ONLY);
-    }
-    if (room.game.cancelled) {
-      throw new Error('המשחק בוטל — היריב ביטל את החיפוש, אפשר לחפש יריב חדש');
-    }
     if (room.rankedUsers && !room.rankedUsers.has(userId)) {
       throw new Error('רק המשתמשים ששובצו רשאים להצטרף למשחק המדורג');
     }
@@ -1052,18 +1056,21 @@ async function handleHello(ws, msg) {
       if (userId && [...room.game.players.values()].some(p => p.userId === userId)) {
         throw new Error('כבר הצטרפת למשחק הזה');
       }
-      ws.playerId = room.game.addPlayer({ name: msg.name, categoryId: msg.categoryId, userId });
+      // השם מהחשבון, לא מהלקוח: בלי התחזות ובלי HTML בשם מתמודד.
+      ws.playerId = room.game.addPlayer({ name: user?.displayName || msg.name, categoryId: msg.categoryId, userId });
     }
+  } else {
+    // צופה/לוח רק במשחק לוח ורק למארח שפתח אותו. בדו־קרב אין צופים.
+    if (room.game.mode !== 'board') throw new Error('אין צופים במשחק הזה');
+    if (db.enabled() && room.hostUserId !== userId) throw new Error('רק מארח הלוח יכול להתחבר כמסך לוח');
+    ws.isBoardHost = true;
   }
 
   ws.room = room;
   room.attach(ws);
   send(ws, {
-    t: 'joined',
-    code: room.code,
-    playerId: ws.playerId || null,
-    role: msg.role || 'board',
-    state: room.game.snapshot(ws.playerId),
+    t: 'joined', code: room.code, playerId: ws.playerId || null,
+    role: msg.role || 'board', state: room.game.snapshot(ws.playerId),
   });
   room.broadcastState();
 }

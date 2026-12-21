@@ -80,7 +80,7 @@ function israelParts(now) {
   return ((+o.hour) * 3600 + (+o.minute) * 60 + (+o.second)) * 1000;
 }
 function eventWindow(roomId, now = Date.now()) {
-  const room = ROOMS[roomId];
+  const room = Object.hasOwn(ROOMS, roomId) ? ROOMS[roomId] : null;
   if (!room?.event) return null;
   const idx = Math.floor((Date.parse(`${todayKey(new Date(now))}T00:00:00Z`) - EVENT_EPOCH) / 86400000);
   const phase = (idx + 2) % EVENT_CYCLE_DAYS;
@@ -184,7 +184,7 @@ const LEAGUES = [
  * לא נפתח עד שכל הערכים שסליקה צריכה פורסמו.
  */
 function roomAvailable(roomId) {
-  const room = ROOMS[roomId];
+  const room = Object.hasOwn(ROOMS, roomId) ? ROOMS[roomId] : null;
   return !!room && Array.isArray(room.lossTrophies) && STREAK_BONUS !== null && (!room.event || eventActive(roomId));
 }
 
@@ -203,7 +203,7 @@ function bracketIndex(trophies) {
  * @returns {number|null} null כשהערך לא פורסם — אסור לנחש.
  */
 function lossFor(roomId, trophies) {
-  const room = ROOMS[roomId];
+  const room = Object.hasOwn(ROOMS, roomId) ? ROOMS[roomId] : null;
   if (!room || !Array.isArray(room.lossTrophies)) return null;
   return room.lossTrophies[bracketIndex(trophies)];
 }
@@ -227,7 +227,7 @@ function leagueFor(highestTrophies) {
 
 /** האם החדר פתוח לשחקן — לפי שיא הגביעים ההיסטורי, לא היתרה הנוכחית. */
 function roomUnlocked(roomId, highestTrophies) {
-  const room = ROOMS[roomId];
+  const room = Object.hasOwn(ROOMS, roomId) ? ROOMS[roomId] : null;
   if (!room) return false;
   return Math.max(0, highestTrophies | 0) >= room.unlockTrophies;
 }
@@ -259,17 +259,15 @@ function withEconomy(profile, now = Date.now()) {
   p.energy = en.energy;
   p.energyAt = en.energyAt;
   p.energyNextInMs = en.nextInMs; // לתצוגה בלבד; נגזר מחדש בכל קריאה
-  p.coins = Math.max(0, p.coins | 0);
-  p.gems = Math.max(0, p.gems | 0);
-  p.tickets = Math.max(0, p.tickets | 0);
-  p.trophyPoints = Math.max(0, p.trophyPoints | 0);
+  const cap = (v) => Math.min(1_000_000_000, Math.max(0, Math.floor(Number(v)) || 0));
+  p.coins = cap(p.coins); p.gems = cap(p.gems); p.tickets = cap(p.tickets); p.trophyPoints = cap(p.trophyPoints);
   p.highestTrophyPoints = Math.max(p.trophyPoints, p.highestTrophyPoints | 0);
   return p;
 }
 
 /** קונה פריט מהחנות. כישלון לא משנה כלום. מחזיר {ok, profile} או {ok:false, reason}. */
 function buyItem(profile, itemId, now = Date.now()) {
-  const item = STORE[itemId];
+  const item = Object.hasOwn(STORE, itemId) ? STORE[itemId] : null;
   if (!item) return { ok: false, reason: 'unknown-item' };
   const p = withEconomy(profile, now);
   for (const [cur, price] of Object.entries(item.cost)) {
@@ -317,7 +315,7 @@ function grantWelcome(profile) {
  * את היתרה — אין ניכוי מקרי.
  */
 function chargeEntry(profile, roomId) {
-  const room = ROOMS[roomId];
+  const room = Object.hasOwn(ROOMS, roomId) ? ROOMS[roomId] : null;
   if (!room) return { ok: false, reason: 'unknown-room' };
   if (!roomAvailable(roomId)) return { ok: false, reason: 'room-unavailable' };
   const p = withEconomy(profile);
@@ -333,7 +331,7 @@ function chargeEntry(profile, roomId) {
 
 /** החזר דמי כניסה (תיקו, או משחק שלא הושלם מסיבה שאינה אשמת השחקן). */
 function refundEntry(profile, roomId) {
-  const room = ROOMS[roomId];
+  const room = Object.hasOwn(ROOMS, roomId) ? ROOMS[roomId] : null;
   if (!room) return { profile: withEconomy(profile) };
   const p = withEconomy(profile);
   p.coins += room.entryCoins;
@@ -362,7 +360,7 @@ function refundEntry(profile, roomId) {
  * במקום לנחש.
  */
 function settleMatch(roomId, winnerProfile, loserProfile) {
-  const room = ROOMS[roomId];
+  const room = Object.hasOwn(ROOMS, roomId) ? ROOMS[roomId] : null;
   if (!room) return { settled: false, missing: ['unknown-room'] };
 
   if (room.event) return settleEventMatch(room, winnerProfile, loserProfile);
@@ -438,7 +436,7 @@ function settleEventMatch(room, winnerProfile, loserProfile, now = Date.now()) {
 
 /** סליקת תיקו: דמי הכניסה חוזרים לשני הצדדים, הגביעים לא זזים. */
 function settleDraw(roomId, profileA, profileB) {
-  const room = ROOMS[roomId];
+  const room = Object.hasOwn(ROOMS, roomId) ? ROOMS[roomId] : null;
   if (!room) return { settled: false, missing: ['unknown-room'] };
   const a = refundEntry(profileA, roomId).profile;
   const b = refundEntry(profileB, roomId).profile;

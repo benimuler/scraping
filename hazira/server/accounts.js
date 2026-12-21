@@ -108,7 +108,7 @@ async function register({ username, password, displayName, email }, starterProfi
   }
 
   const id = crypto.randomUUID();
-  const shown = String(displayName || name).slice(0, 24);
+  const shown = String(displayName || name).replace(/[<>&"'\u0000-\u001f\u007f]/g, '').trim().slice(0, 24) || name;
   try {
     await db.query(
       `WITH created AS (
@@ -174,7 +174,7 @@ async function loginWithGoogle({ sub, email, name }, starterProfile = null) {
     username = `${base}${Math.floor(100 + Math.random() * 9000)}`;
   }
   const id = crypto.randomUUID();
-  const shown = String(name || base).slice(0, 24);
+  const shown = String(name || base).replace(/[<>&"'\u0000-\u001f\u007f]/g, '').trim().slice(0, 24) || base;
   try {
     await db.query(
       `WITH created AS (
@@ -376,8 +376,8 @@ async function creditPurchase(userId, { token, productId, orderId, coins = 0, en
        RETURNING 1)
      UPDATE profiles
         SET data = data || jsonb_build_object(
-              'coins', COALESCE((data->>'coins')::int, 0) + $5::int,
-              'gems', COALESCE((data->>'gems')::int, 0) + $8::int,
+              'coins', LEAST(1000000000, COALESCE((data->>'coins')::bigint, 0) + $5::int),
+              'gems', LEAST(1000000000, COALESCE((data->>'gems')::bigint, 0) + $8::int),
               'adFree', COALESCE((data->>'adFree')::boolean, false) OR $9::boolean,
               'energy', $6::int + CASE
                  WHEN $6::int = 0 THEN COALESCE((data->>'energy')::int, 6)
@@ -489,7 +489,7 @@ async function history(userId, limit = 30) {
     `SELECT played_at, opponent_name, category, won, correct, passes,
             best_streak, fastest_ms, clock_left_ms, xp_gained, duel_key
        FROM duels WHERE user_id = $1 ORDER BY played_at DESC LIMIT $2`,
-    [userId, Math.min(100, Math.max(1, limit))],
+    [userId, Math.min(100, Math.max(1, Math.floor(Number(limit)) || 1))],
   );
   return found.rows.map((r) => ({
     playedAt: r.played_at,
@@ -518,7 +518,7 @@ async function eventBoard(cycleId, limit = 20) {
        FROM profiles p JOIN users u ON u.id = p.user_id
       WHERE p.data->>'eventCycleId' = $1
       ORDER BY pts DESC NULLS LAST LIMIT $2`,
-    [cycleId, Math.min(50, Math.max(1, limit))],
+    [cycleId, Math.min(50, Math.max(1, Math.floor(Number(limit)) || 1))],
   );
   return found.rows.map((r, i) => ({ rank: i + 1, name: r.display_name, points: r.pts | 0 }));
 }
@@ -532,7 +532,7 @@ async function leaderboard(limit = 25, by = 'trophies') {
        FROM profiles p JOIN users u ON u.id = p.user_id
       ORDER BY ${order}
       LIMIT $1`,
-    [Math.min(100, Math.max(1, limit))],
+    [Math.min(100, Math.max(1, Math.floor(Number(limit)) || 1))],
   );
   return found.rows.map((r, i) => {
     const d = r.data || {};

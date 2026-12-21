@@ -90,7 +90,8 @@ async function verify(productId, purchaseToken, { reportState = false } = {}) {
       : reportState && p.purchaseState === 2 ? 'pending' : 'not-purchased';
     return { ok: false, reason };
   }
-  return { ok: true, orderId: p.orderId || null, consumed: p.consumptionState === 1 };
+  if ((p.quantity ?? 1) !== 1) return { ok: false, reason: 'invalid-quantity' };
+  return { ok: true, orderId: p.orderId || null, consumed: p.consumptionState === 1, acknowledged: p.acknowledgementState === 1 };
 }
 
 /** מאשר רכישה חד־פעמית (בלי לצרוך), אחרת Google מחזירה אותה אחרי 3 ימים. */

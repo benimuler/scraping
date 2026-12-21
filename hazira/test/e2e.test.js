@@ -92,7 +92,7 @@ test('דו־קרב מלא: הצטרפות, אתגור, תשובה בדיבור �
     body: JSON.stringify({ config: { mode: 'board', clockMs: 2000, gridSize: 4 } }),
   });
   const { code } = await res.json();
-  assert.match(code, /^[A-Z0-9]{4}$/);
+  assert.match(code, /^[A-Z0-9]{6}$/);
 
   const board = client('board', { code });
   const dana = client('player', { code, name: 'דנה' });

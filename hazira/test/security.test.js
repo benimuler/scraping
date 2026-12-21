@@ -124,3 +124,29 @@ describeDb('טוקן מושב נשמר מגובב בלבד, ומושב ותיק 
     await db.close();
   }
 });
+
+
+// ------------------------------------------------- ביקורת התקפית
+const economy = require('../server/economy');
+const { RoomRegistry, CODE_LENGTH } = require('../server/room');
+const billing = require('../server/billing');
+
+test('מפתחות prototype לא עוקפים חנות/חדרים', () => {
+  for (const id of ['__proto__', 'constructor', 'toString']) {
+    assert.equal(economy.buyItem({ coins: 9999, gems: 9999 }, id).ok, false);
+    assert.equal(economy.roomAvailable(id), false);
+    assert.equal(economy.chargeEntry({ coins: 9999, energy: 6 }, id).ok, false);
+    assert.equal(billing.sellablePack(id), null);
+  }
+});
+
+test('קוד חדר ארוך מספיק נגד סריקה', () => {
+  assert.ok(CODE_LENGTH >= 6);
+  const rooms = new RoomRegistry({ category: () => null, pickCategory: () => null, deck: () => [], list: () => [] });
+  assert.equal(rooms.create({ mode: 'duel' }).code.length, CODE_LENGTH);
+});
+
+test('יתרות לא מתהפכות מעל תקרת בטיחות', () => {
+  const p = economy.withEconomy({ coins: 5e9, gems: 5e9, trophyPoints: 5e9 });
+  assert.ok(p.coins <= 1e9 && p.gems <= 1e9 && p.trophyPoints <= 1e9);
+});

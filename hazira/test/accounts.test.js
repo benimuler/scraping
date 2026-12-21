@@ -173,7 +173,7 @@ describeDb('deleteUser מוחק חשבון דרך ממשק ה-API של השרת'
   }
 });
 
-describeDb('דיווח סיבוב מהלקוח נחסם ומנורמל, ו-JSON שבור לא מדליף דף שגיאה', async () => {
+describeDb('דיווח סיבוב מזויף מהלקוח נדחה, ו-JSON שבור לא מדליף דף שגיאה', async () => {
   const { server } = require('../server/index');
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${server.address().port}`;
@@ -183,15 +183,15 @@ describeDb('דיווח סיבוב מהלקוח נחסם ומנורמל, ו-JSON 
       body: JSON.stringify({ username: uniq('qa'), email: email(), password: 'סיסמה123' }),
     })).json();
     const auth = { 'content-type': 'application/json', authorization: `Bearer ${reg.token}` };
-    const out = await (await fetch(`${base}/api/me/duel`, {
+    const forged = await fetch(`${base}/api/me/duel`, {
       method: 'POST', headers: auth,
-      body: JSON.stringify({ round: { won: true, correct: 999999, passes: -5, bestStreak: 99999, fastestMs: -1, clockLeftMs: 1e9 } }),
-    })).json();
-    assert.ok(out.profile.xp <= 60 * 10 + 50 + 15 + 20 + 15, `xp מנופח: ${out.profile.xp}`);
-    assert.equal(out.profile.passes, 0);
-    const again = await fetch(`${base}/api/me/duel`, { method: 'POST', headers: auth, body: JSON.stringify({ round: { won: true, correct: 5 } }) });
-    assert.equal(again.status, 429, 'דיווח שני מיידי חייב להיחסם');
-    assert.equal(out.profile.fastestMs, null);
+      body: JSON.stringify({ duelId: 'forged-duel-123', round: { won: true, correct: 999999, passes: -5, bestStreak: 99999, fastestMs: -1, clockLeftMs: 1e9 } }),
+    });
+    assert.equal(forged.status, 403, 'דיווח תוצאה שלא נרשם בשרת חייב להידחות');
+    const noId = await fetch(`${base}/api/me/duel`, { method: 'POST', headers: auth, body: JSON.stringify({ round: { won: true, correct: 5 } }) });
+    assert.equal(noId.status, 400);
+    const me = await (await fetch(`${base}/api/me`, { headers: auth })).json();
+    assert.equal(me.profile.xp || 0, 0, 'אין XP מדיווח מזויף');
     const bad = await fetch(`${base}/api/auth/login`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: 'notjson' });
     assert.equal(bad.status, 400);
     assert.match(bad.headers.get('content-type'), /json/);

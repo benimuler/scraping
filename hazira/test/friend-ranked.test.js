@@ -77,7 +77,7 @@ T('משחק חבר: קוד הזמנה, דמי כניסה וברקים נגבים
   const a = await newUser('חברא'); const b = await newUser('חברב');
   const created = await post('/api/rooms', { roomId: 'classic' }, a.token);
   assert.equal(created.status, 200, JSON.stringify(created.body));
-  assert.match(created.body.code, /^[A-Z0-9]{4}$/);
+  assert.match(created.body.code, /^[A-Z0-9]{6}$/);
   assert.equal(created.body.friend, true);
 
   const ca = ws(created.body.code, a, 'flags-europe');

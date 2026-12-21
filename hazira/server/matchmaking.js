@@ -26,6 +26,7 @@ class Matchmaker {
    */
   join({ name, categoryId = null, roomId = null, userId = null }) {
     this.sweep();
+    if (this.tickets.size >= 1000) throw new Error('התור מלא, נסו שוב בעוד רגע');
     for (const waiting of this.tickets.values()) {
       if (waiting.code) continue; // כבר שובץ לחדר, ממתין שהלקוח יתחבר
       if ((waiting.roomId || null) !== (roomId || null)) continue;

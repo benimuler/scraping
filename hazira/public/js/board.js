@@ -24,9 +24,12 @@ let clock = { clocks: {}, activeId: null, at: 0, passLockMs: 0 };
 
 // ------------------------------------------------------------------ חיבור
 
+const authToken = (() => { try { return localStorage.getItem('hazira:token'); } catch { return null; } })();
+const authHeaders = authToken ? { authorization: `Bearer ${authToken}` } : {};
 const net = connect({
   role: 'board',
   code,
+  token: authToken,
   on: {
     joined: (msg) => applyState(msg.state),
     state: (msg) => applyState(msg.state),
@@ -134,8 +137,8 @@ function renderLobby() {
   $('code').textContent = code;
   if (!qrLoaded) {
     qrLoaded = true;
-    fetch(`/api/rooms/${code}/qr.svg`).then((r) => r.text()).then((svg) => { $('qr').innerHTML = svg; });
-    fetch(`/api/rooms/${code}`).then(() => {
+    fetch(`/api/rooms/${code}/qr.svg`, { headers: authHeaders }).then((r) => r.text()).then((svg) => { $('qr').innerHTML = svg; });
+    fetch(`/api/rooms/${code}`, { headers: authHeaders }).then(() => {
       $('join-url').textContent = `${location.host}/player.html?code=${code}`;
     });
   }
@@ -336,7 +339,7 @@ function renderDecision() {
 
 async function renderFinished() {
   $('champion').textContent = playerById(state.winnerId)?.name || '—';
-  const report = await fetch(`/api/rooms/${code}/report`).then((r) => r.json());
+  const report = await fetch(`/api/rooms/${code}/report`, { headers: authHeaders }).then((r) => r.json());
 
   const duelMode = report.mode === 'duel';
   $('report').innerHTML = `

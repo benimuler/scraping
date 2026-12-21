@@ -4,7 +4,7 @@ const crypto = require('crypto');
 const { Game } = require('./game');
 
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // בלי תווים שמתבלבלים
-const CODE_LENGTH = 4;
+const CODE_LENGTH = 6;
 
 /** חדר משחק אחד: מצב + כל החיבורים הפתוחים אליו. */
 class Room {
@@ -113,6 +113,7 @@ class RoomRegistry {
   }
 
   create(config = {}) {
+    if (this.rooms.size >= 1000) throw new Error('יותר מדי חדרים פעילים, נסו שוב בעוד רגע');
     const code = this.newCode();
     const room = new Room(code, this.content, { ...this.config, ...config });
     this.rooms.set(code, room);

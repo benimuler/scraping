@@ -39,7 +39,7 @@ test('all four crystal SKUs use the matching Play product and require a complete
         outcome = { purchaseState: state, consumptionState: 0, orderId: 'GPA.FIXTURE' };
         const result = await billing.verify(id, token);
         assert.deepEqual(result, state === 0
-          ? { ok: true, orderId: 'GPA.FIXTURE', consumed: false }
+          ? { ok: true, orderId: 'GPA.FIXTURE', consumed: false, acknowledged: false }
           : { ok: false, reason: 'not-purchased' });
         assert.deepEqual(calls, ['GET']);
       }
