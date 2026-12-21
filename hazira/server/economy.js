@@ -115,6 +115,7 @@ const WELCOME_COINS = 500;
 // פרס יומי (עיצוב שלנו, לא ממנגנון ראש בראש): פעם ביום קלנדרי בשעון
 // ישראל, בלי הצטברות ימים שלא נתבעו.
 const DAILY_COINS = 100;
+const DAILY_REWARDS = [100, 150, 200, 250, 300, 400, 600];
 
 // ברקים: עד 6, משחק מדורג אחד עולה שני ברקים,
 // ואחד חוזר כל חצי שעה. הכול מחושב מחותמות זמן; אין שעון רקע בשרת.
@@ -293,9 +294,10 @@ function dailyClaim(profile, day) {
   const prev = p.lastDailyClaimDay === yesterday ? (p.dailyStreak | 0) : 0;
   const streak = (prev % DAILY_STREAK_LEN) + 1;
   const gems = streak === DAILY_STREAK_LEN ? DAILY_STREAK_BONUS_GEMS : 0;
-  p.coins += DAILY_COINS; p.gems += gems;
+  const coins = DAILY_REWARDS[streak - 1] || DAILY_COINS;
+  p.coins += coins; p.gems += gems;
   p.dailyStreak = streak; p.lastDailyClaimDay = day;
-  return { ok: true, profile: p, coins: DAILY_COINS, gems, streak };
+  return { ok: true, profile: p, coins, gems, streak };
 }
 
 /** חבילת הפתיחה — פעם אחת לחשבון. אידמפוטנטי. */
@@ -465,6 +467,7 @@ function publicConfig() {
     leagues: LEAGUES,
     welcomeCoins: WELCOME_COINS,
     dailyCoins: DAILY_COINS,
+    dailyRewards: DAILY_REWARDS,
     dailyStreakLen: DAILY_STREAK_LEN,
     dailyStreakBonusGems: DAILY_STREAK_BONUS_GEMS,
     rankedEnergyCost: RANKED_ENERGY_COST,
@@ -479,7 +482,7 @@ function publicConfig() {
 }
 
 module.exports = {
-  ROOMS, LOSS_BRACKETS, LEAGUES, WELCOME_COINS, DAILY_COINS, todayKey,
+  ROOMS, LOSS_BRACKETS, LEAGUES, WELCOME_COINS, DAILY_COINS, DAILY_REWARDS, todayKey,
   ENERGY_MAX, ENERGY_REGEN_MS, energyState, RANKED_ENERGY_COST, WELCOME_GEMS, STORE, buyItem, dailyClaim, eventWindow, eventActive,
   roomAvailable, bracketIndex, lossFor, streakBonusFor, leagueFor, roomUnlocked,
   economyDefaults, withEconomy, grantWelcome,

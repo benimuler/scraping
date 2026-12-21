@@ -23,7 +23,7 @@ document.addEventListener('keydown', () => sounds.unlock());
 updateSoundButton();
 let soundPhase = null, soundTurn = null, countdownSecond = null, lowSecond = null;
 const screens = {
-  welcome: $('s-welcome'), auth: $('s-auth'), join: $('s-join'),
+  loading: $('s-loading'), welcome: $('s-welcome'), auth: $('s-auth'), join: $('s-join'),
   wait: $('s-wait'), quickwait: $('s-quickwait'), intro: $('s-intro'), pick: $('s-pick'),
   watch: $('s-watch'), duel: $('s-duel'), decide: $('s-decide'), over: $('s-over'),
 };
@@ -119,6 +119,9 @@ const refParam = (params.get('ref') || '').trim().toUpperCase();
 if (/^[A-Z0-9]{6,10}$/.test(refParam)) { try { localStorage.setItem('hazira:ref', refParam); } catch {} }
 const referralCode = () => { try { return localStorage.getItem('hazira:ref') || undefined; } catch { return undefined; } };
 if (urlCode || refParam) $('welcome-note').textContent = 'קיבלתם הזמנה למשחק. כדי להצטרף ולקבל את פרס ההזמנה צריך להירשם או להתחבר קודם — אין משחק כאורח.';
+if (refParam) fetch(`/api/referral/${encodeURIComponent(refParam)}`).then(r=>r.ok?r.json():null).then(out=>{
+  if (out?.inviterName) $('welcome-note').textContent = `${out.inviterName} הזמין/ה אותך לדו קרב תמונות! הירשמו, סיימו משחק ראשון על גביעים, ושניכם תקבלו ${out.reward || 500} מטבעות.`;
+}).catch(()=>{});
 const quickMode = !friendMode;
 const stored = readStored();
 $('f-code').value = (params.get('code') || stored.code || '').toUpperCase();
@@ -126,6 +129,8 @@ $('f-name').value = stored.name || '';
 // במשחק אקראי אין קוד — היריב משובץ אוטומטית. במשחק חבר הקוד הוא ההזמנה.
 if (quickMode) { $('code-field').hidden = true; $('f-code').required = false; $('join-submit').hidden = true; $('friend-link').hidden = false; }
 if (friendMode) {
+  $('join-title').hidden = false;
+  $('friend-room-label').hidden = false;
   $('friend-note').hidden = false;
   $('friend-create').hidden = false;
   $('join-submit').textContent = 'הצטרפות עם קוד';
@@ -292,6 +297,13 @@ document.addEventListener('click', async (e) => {
   }
 });
 
+function dailyCountdown() {
+  const now = new Date();
+  const parts = new Intl.DateTimeFormat('en-GB',{timeZone:'Asia/Jerusalem',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).formatToParts(now);
+  const h = +parts.find(p=>p.type==='hour').value, m = +parts.find(p=>p.type==='minute').value;
+  const left = 24*60 - (h*60+m);
+  return `${Math.floor(left/60)} שע׳ ו־${left%60} דק׳`;
+}
 function renderDailyClaim() {
   const box = $('daily-claim');
   if (!box || !economyConfig?.dailyCoins) return;
@@ -301,12 +313,14 @@ function renderDailyClaim() {
   const alive = claimed || profile.lastDailyClaimDay === y;
   const done = alive ? (profile.dailyStreak | 0) % len || (alive && (profile.dailyStreak | 0) ? len : 0) : 0;
   box.hidden = false;
-  $('daily-streak').innerHTML = `<div class="streak-label" style="flex-basis:100%">רצף ${done}/${len} · יום ${len}: 🔷 ${economyConfig.dailyStreakBonusGems}</div>` +
-    Array.from({ length: len }, (_, i) => `<i class="${i === len - 1 ? 'gift ' : ''}${i < done ? 'on' : ''}"></i>`).join('');
+  const rewards = economyConfig.dailyRewards || Array(len).fill(economyConfig.dailyCoins);
+  const nextReward = rewards[Math.min(done, len - 1)];
+  $('daily-streak').innerHTML = `<div class="streak-label" style="flex-basis:100%">פרס יומי · רצף ${done}/${len} · יום ${len}: ${rewards[len-1]} מטבעות + 🔷 ${economyConfig.dailyStreakBonusGems} קריסטלים</div>` +
+    rewards.map((amt, i) => `<span class="daily-day ${i < done ? 'on' : ''} ${i === done && !claimed ? 'next' : ''}"><small>יום ${i+1}</small><b>${amt}</b></span>`).join('');
   $('daily-streak').style.flexWrap = 'wrap';
   const btn = $('daily-btn');
   btn.disabled = claimed;
-  btn.textContent = claimed ? '🎁 נאסף, עד מחר' : `🎁 פרס יומי: ${economyConfig.dailyCoins} מטבעות`;
+  btn.textContent = claimed ? `🎁 נאסף · הפרס הבא בעוד ${dailyCountdown()}` : `🎁 אספו ${nextReward} מטבעות`;
 }
 
 $('daily-btn')?.addEventListener('click', async () => {
@@ -336,6 +350,10 @@ function syncCategoryField() {
 
 function renderRankedRooms() {
   if (!economyConfig?.rooms) return;
+  if (friendMode) {
+    const r = economyConfig.rooms.find(x => x.id === quickRoomId);
+    if (r) $('friend-room-label').textContent = `חדר נבחר: ${r.nameHe} · כניסה ${r.entryCoins} מטבעות + 2 ברקים · פרס ${r.winCoins} מטבעות ו־${r.winTrophies} גביעים`;
+  }
   $('rooms-field').hidden = false;
   renderDailyClaim();
   renderBuyCoins();
@@ -365,7 +383,7 @@ function renderRankedRooms() {
       ? `${ICON.ticket}${r.entryTickets}<span>${ICON.bolt}</span>${cost}`
       : `${ICON.coin}${r.entryCoins}<span>${ICON.bolt}</span>${cost}`;
     const timer = r.isEvent && r.active ? `<span class="count">נסגר בעוד ${fmtCountdown(r.endsInMs)}</span>` : '';
-    return `${head}<button type="button" class="room-card ${quickRoomId === r.id ? 'on' : ''} ${lockedReason ? 'locked' : ''}" data-room="${r.id}" ${lockedReason ? 'disabled' : ''}>
+    return `${head}<button type="button" class="room-card ${quickRoomId === r.id ? 'on' : ''} ${lockedReason ? 'locked' : ''}" data-room="${r.id}" data-locked="${lockedReason ? esc(lockedReason) : ''}">
       ${roomArt(r.id)}
       <div class="body"><div class="rc-head"><b>${esc(r.nameHe)}</b>${lockedReason ? '<span>🔒</span>' : timer}</div>
       <div class="pr"><div class="prize"><div><small>פרס</small>${prize}</div></div><div class="entry"><div><small>כניסה</small>${entry}</div></div></div>
@@ -406,7 +424,14 @@ function roomArt(id) {
 
 $('room-cards').addEventListener('click', (e) => {
   const btn = e.target.closest('[data-room]');
-  if (!btn || btn.disabled) return;
+  if (!btn) return;
+  if (btn.dataset.locked) {
+    const room = (economyConfig.rooms || []).find(r => r.id === btn.dataset.room);
+    const need = room?.unlockTrophies;
+    toast(need ? `${btn.dataset.locked} · יש לכם ${profile.highestTrophyPoints|0} מתוך ${need} גביעים` : btn.dataset.locked);
+    if (/מטבעות|ברק|כרטיס/.test(btn.dataset.locked)) openStore();
+    return;
+  }
   quickRoomId = btn.dataset.room || null;
   syncCategoryField();
   renderRankedRooms();
@@ -431,12 +456,19 @@ $('join-form').addEventListener('submit', (e) => {
   if (!account) return showWelcomeError();
   if (quickMode) return startQuickMatch(name, null);
   if (!account) return showWelcomeError();
-  if (!code) return;
+  if (!code) return showJoinError('הזינו את קוד ההזמנה שקיבלתם מהחבר');
   // מזהה שחקן נשמר רק אם חוזרים לאותה זירה — אחרת מצטרפים מחדש
   const playerId = stored.code === code ? stored.playerId : null;
   join({ code, name, categoryId: $('f-cat').value || null, playerId });
 });
 
+function showJoinError(message) {
+  const el = $('join-error');
+  el.textContent = message;
+  el.hidden = false;
+  toast(message);
+  el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+}
 function showWelcomeError() {
   show('welcome');
   toast('רק משתמשים רשומים יכולים לשחק — הירשמו או התחברו');
@@ -460,8 +492,7 @@ $('friend-create')?.addEventListener('click', async () => {
     $('f-code').value = out.code;
     join({ code: out.code, name, categoryId: $('f-cat').value || null, playerId: null });
   } catch (err) {
-    $('join-error').textContent = err.message;
-    $('join-error').hidden = false;
+    showJoinError(err.message);
   } finally {
     btn.disabled = false;
   }
@@ -487,8 +518,7 @@ function join({ code, name, categoryId, playerId }) {
       error: (msg) => {
         if (msg.fatal) {
           show('join');
-          $('join-error').textContent = msg.message;
-          $('join-error').hidden = false;
+          showJoinError(msg.message);
           writeStored({});
         } else {
           toast(msg.message);
@@ -503,6 +533,17 @@ function join({ code, name, categoryId, playerId }) {
 let quickTicket = null;
 let quickTimer = null;
 let quickJoin = null;
+let queueStartedAt = 0;
+let queueTick = null;
+function renderQueue(out = {}) {
+  const secs = Math.max(out.queueSeconds || 0, Math.floor((Date.now() - queueStartedAt) / 1000));
+  $('queue-timer').textContent = `${Math.floor(secs/60)}:${String(secs%60).padStart(2,'0')}`;
+  if (out.waiting) $('queue-count').textContent = String(out.waiting);
+  $('queue-hint').textContent = secs >= 20
+    ? 'עדיין אין יריב בחדר הזה. אפשר להמתין, לבטל, או להזמין חבר עם קוד.'
+    : 'המשחק יתחיל כששחקן נוסף ייכנס לאותו חדר ושניכם תאשרו מוכנות.';
+  if (out.sameAccount && out.message) $('queue-hint').textContent = out.message;
+}
 
 async function startQuickMatch(name, categoryId) {
   if (!account) return showWelcomeError();
@@ -521,11 +562,13 @@ async function startQuickMatch(name, categoryId) {
       return join({ code: out.code, name, categoryId, playerId: null });
     }
     quickTicket = out.ticket;
+    queueStartedAt = Date.now() - (out.queueSeconds || 0) * 1000;
     show('quickwait');
-    quickTimer = setInterval(pollQuickMatch, 2000);
+    renderQueue(out);
+    clearInterval(queueTick); queueTick = setInterval(() => renderQueue(), 1000);
+    quickTimer = setInterval(pollQuickMatch, 1500);
   } catch (err) {
-    $('join-error').textContent = err.message;
-    $('join-error').hidden = false;
+    showJoinError(err.message);
   }
 }
 
@@ -533,8 +576,9 @@ async function pollQuickMatch() {
   if (!quickTicket || !quickJoin) return;
   try {
     const res = await fetch(`/api/quickmatch/${quickTicket}`);
-    if (res.status === 404) return cancelQuickMatch(false);
+    if (res.status === 404) { toast('החיפוש פג — נסו שוב'); return cancelQuickMatch(false); }
     const out = await res.json();
+    renderQueue(out);
     if (out.status === 'matched') {
       clearInterval(quickTimer);
       quickTimer = null;
@@ -546,7 +590,7 @@ async function pollQuickMatch() {
 }
 
 async function cancelQuickMatch(notify = true) {
-  clearInterval(quickTimer);
+  clearInterval(quickTimer); clearInterval(queueTick); queueTick = null;
   quickTimer = null;
   if (quickTicket && notify) {
     try { await fetch(`/api/quickmatch/${quickTicket}`, { method: 'DELETE' }); } catch { /* לא קריטי */ }
@@ -587,7 +631,7 @@ async function bootstrap() {
     if (friendMode && urlCode) loadFriendRoom(urlCode);
     return show('join');
   }
-  $('welcome-guest-note').hidden = accountsAvailable;
+  $('welcome-unavailable-note').hidden = accountsAvailable;
   show('welcome');
 }
 
@@ -772,7 +816,7 @@ function routeDuel() {
 }
 
 function show(name) {
-  if (!account && name !== 'welcome' && name !== 'auth') name = 'welcome';
+  if (!account && !['welcome','auth','loading'].includes(name)) name = 'welcome';
   for (const [key, el] of Object.entries(screens)) el.hidden = key !== name;
   // יוצאים ממסך הדו־קרב (סיבוב הסתיים, המתנה): המיקרופון נעצר אבל הבחירה
   // נשמרת, והוא נדלק שוב לבד כשמגיע התור שלי: בלי לבקש הפעלה בכל פעם
@@ -794,6 +838,7 @@ let openOverlay = null;
 function showOverlay(name) {
   if (openOverlay === name) return;
   openOverlay = name;
+  document.body.classList.add('overlay-open');
   for (const [key, el] of Object.entries(overlays)) el.hidden = key !== name;
   history.pushState({ overlay: name }, '');
 }
@@ -801,6 +846,7 @@ function showOverlay(name) {
 function closeOverlay({ fromHistory = false } = {}) {
   if (!openOverlay) return;
   openOverlay = null;
+  document.body.classList.remove('overlay-open');
   for (const el of Object.values(overlays)) el.hidden = true;
   if (!fromHistory) history.back();
 }
@@ -839,14 +885,14 @@ function renderStore() {
   if (!cfg?.store) { $('store-body').innerHTML = '<p class="muted">החנות לא זמינה כרגע.</p>'; return; }
   const bal = $('store-balances');
   const { energy } = energyNow();
-  bal.innerHTML = `<span>${ICON.bolt} ${energy}</span><span>${ICON.gem} ${profile.gems | 0}</span><span>${ICON.coin} ${profile.coins | 0}</span><span>${ICON.ticket} ${profile.tickets | 0}</span>`;
+  bal.innerHTML = `<span>${ICON.bolt} ${energy} ברקים</span><span>${ICON.gem} ${profile.gems | 0} קריסטלים</span><span>${ICON.coin} ${profile.coins | 0} מטבעות</span><span>${ICON.ticket} ${profile.tickets | 0} כרטיסים</span>`;
   const sec = (title, kind) => {
     const items = cfg.store.filter((i) => i.kind === kind);
     return `<h3 class="store-sec">${title}</h3><div class="store-grid">${items.map((i) => {
       const [cur, price] = Object.entries(i.cost)[0];
       const poor = (profile[cur] | 0) < price;
       return `<button type="button" class="store-item" data-item="${esc(i.id)}" ${poor ? 'disabled' : ''}>
-        <span class="amt">+${i.amount}</span><span class="ico">${itemIcon(kind)}</span>
+        <span class="amt"><bdi dir="ltr">+${i.amount}</bdi></span><span class="ico">${itemIcon(kind)}</span>
         <span class="price">${price}${curIcon(cur)}</span></button>`;
     }).join('')}</div>`;
   };
@@ -856,6 +902,7 @@ function renderStore() {
   const canBuy = !!economyConfig.billing?.enabled && 'getDigitalGoodsService' in window;
   const crystals = `<h3 class="store-sec">קריסטלים בתשלום</h3><div class="store-grid crystal-grid">${packs.map((pk) => `
     <button type="button" class="store-item crystal-pack" data-pack="${esc(pk.id)}" ${canBuy ? '' : 'disabled'}>
+      ${pk.id === 'gems_2800' ? '<span class="best-value">הכי משתלם</span>' : pk.id === 'gems_1200' ? '<span class="best-value popular">הכי פופולרי</span>' : ''}
       <span class="amt">${pk.gems}</span><span class="ico">${ICON.gem}</span>
       <span>קריסטלים</span><span class="price" data-pack-price="${esc(pk.id)}">₪${Number(pk.priceIls).toFixed(2)}</span>
     </button>`).join('')}</div>
@@ -1051,6 +1098,11 @@ function renderTrophies() {
   $('btn-logout')?.addEventListener('click', async () => {
     await auth.logout();
     account = null;
+    economyConfig = null;
+    $('topbar').hidden = true;
+    $('room-cards').innerHTML = '';
+    $('store-body').innerHTML = ''; $('store-balances').innerHTML = '';
+    $('account-row').innerHTML = ''; $('profile-summary').innerHTML = ''; $('trophy-grid').innerHTML = '';
     referralState = null;
     $('referral-box').hidden = true;
     profile = loadProfile(window.localStorage);
@@ -1148,6 +1200,11 @@ function renderInvite() {
  * שיתוף ההזמנה. בטלפון navigator.share פותח את תפריט השיתוף של המערכת
  * (וואטסאפ, הודעות); בדפדפן שולחני נופלים להעתקה ללוח.
  */
+$('invite-copy')?.addEventListener('click', async () => {
+  const url = inviteUrl || `${location.origin}/player.html?code=${state?.code || ''}`;
+  try { await navigator.clipboard.writeText(url); toast('קישור ההזמנה הועתק'); }
+  catch { toast(url); }
+});
 $('invite-share').addEventListener('click', async () => {
   const url = inviteUrl || `${location.origin}/player.html?code=${state?.code || ''}`;
   const text = `בוא/י נשחק דו קרב תמונות — דו־קרב ראש בראש. הקישור שלך: ${url}`;
@@ -1578,7 +1635,7 @@ function renderReward(result) {
   if (!result || !result.perPlayer?.[me.id]) { box.hidden = true; return; }
   box.hidden = false;
 
-  const rewardKey = `${account?.id || 'guest'}:${stored.code || state.code}:${me.id}:${result.duelId}`;
+  const rewardKey = `${account?.id || 'anon'}:${stored.code || state.code}:${me.id}:${result.duelId}`;
   const cachedReward = readRewardCache()[rewardKey];
   if (cachedReward) {
     scoredDuelId = result.duelId;
@@ -1675,7 +1732,7 @@ async function scoreOnServer(round, result, box) {
       unlocked: out.unlocked,
       bests: out.bests,
     });
-    cacheReward(`${account?.id || 'guest'}:${stored.code || state.code}:${me.id}:${result.duelId}`, JSON.parse(box.dataset.render));
+    cacheReward(`${account?.id || 'anon'}:${stored.code || state.code}:${me.id}:${result.duelId}`, JSON.parse(box.dataset.render));
     if (!$('s-over').hidden) renderReward(state.lastResult);
     renderTopbar('over');
   } catch {

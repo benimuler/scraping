@@ -213,10 +213,14 @@ app.get('/api/me', withUser(async (_req, res, user) => {
   res.json({ user, profile });
 }));
 
+app.get('/api/referral/:code', guarded(async (req, res) => {
+  const out = await referrals.inviterForCode(req.params.code);
+  if (!out) return res.status(404).json({ error: 'קוד הזמנה לא נמצא' });
+  res.json(out);
+}));
 app.get('/api/me/referral', withUser(async (req, res, user) => {
   const st = await referrals.status(user.id);
-  const base = `${req.protocol}://${req.get('host')}`;
-  res.json({ ...st, link: `${base}/?ref=${st.code}` });
+  res.json({ ...st, link: `${publicBase(req)}/?ref=${st.code}` });
 }));
 
 // מחיקת חשבון לפי בקשת המשתמש עצמו (Play דורש נתיב מחיקה זמין).

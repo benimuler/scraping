@@ -7,9 +7,10 @@ const read=(f)=>fs.readFileSync(path.join(__dirname,'..',f),'utf8');
 const html=read('public/player.html');
 const js=read('public/js/player.js');
 const css=read('public/css/theme.css');
-test('registration screen is visible before JS/bootstrap',()=>{
-  assert.match(html,/id="s-welcome">/);
-  assert.doesNotMatch(html,/id="s-welcome" hidden/);
+test('loading skeleton first, no wrong auth-state flash',()=>{
+  assert.match(html,/id="s-loading"/);
+  assert.match(html,/class="spinner"/);
+  assert.match(html,/id="s-welcome" hidden/);
   assert.match(html,/הרשמה למשחק/);
   assert.match(html,/יצירת חשבון חדש/);
 });
@@ -21,7 +22,7 @@ test('only one adjacent yellow primary in friend actions',()=>{
   assert.match(css,/\.btn\.secondary/);
 });
 test('unregistered users cannot reach game or invite actions',()=>{
-  assert.match(js,/if \(!account && name !== 'welcome' && name !== 'auth'\) name = 'welcome'/);
+  assert.match(js,/\['welcome','auth','loading'\]/);
   assert.match(js,/async function startQuickMatch[\s\S]*?if \(!account\) return showWelcomeError/);
   assert.match(js,/friend-create[\s\S]*?if \(!account\) return showWelcomeError/);
   assert.match(js,/referral-share[\s\S]*?if \(!account\) return showWelcomeError/);
@@ -32,4 +33,19 @@ test('shop always shows crystal packs and prices, purchase only in app',()=>{
   for(const price of ['3.5','14.9','29.9','59.9']) assert.ok(js.includes(price),price);
   assert.match(js,/הרכישה זמינה באפליקציית Android דרך Google Play/);
   assert.match(js,/canBuy \? '' : 'disabled'/);
+});
+
+test('queue timer, waiting count, inline errors, opaque overlays',()=>{
+  assert.match(html,/id="queue-timer"/); assert.match(html,/id="queue-count"/);
+  assert.match(js,/function showJoinError/); assert.match(js,/scrollIntoView/);
+  const css2=read('public/css/player.css');
+  assert.match(css2,/\.screen\.overlay\{max-width:560px/);
+  assert.match(css2,/body\.overlay-open\{overflow:hidden\}/);
+  assert.doesNotMatch(html,/המשך כאורח/);
+});
+test('friend screen, referral landing, best value, daily rewards',()=>{
+  assert.match(html,/id="join-title"[^>]*>משחק חבר/);
+  assert.match(html,/id="invite-copy"/);
+  assert.match(js,/הזמין\/ה אותך לדו קרב תמונות/);
+  assert.match(js,/הכי משתלם/); assert.match(js,/dailyRewards/);
 });

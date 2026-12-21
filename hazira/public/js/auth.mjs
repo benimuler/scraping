@@ -1,17 +1,14 @@
 /**
  * auth.mjs — חשבון המשתמש בצד הלקוח.
  *
- * שני מצבים, ושניהם נתמכים במלואם:
- *  - **רשום** — ההתקדמות נשמרת בשרת, ולכן היא עוברת בין מכשירים ונכנסת
- *    לטבלת השיאים. ההכרעה על ניסיון וגביעים נעשית בשרת.
- *  - **אורח** — ההתקדמות נשמרת בטלפון בלבד. עובד גם כשאין מסד נתונים.
+ * רק משתמשים רשומים יכולים לשחק. ההתקדמות נשמרת בשרת ועוברת
+ * בין מכשירים. אין מצב אורח.
  *
  * התוקן נשמר ב-localStorage ולא בעוגייה, כי הבקשות יוצאות מ-fetch ומ-JS
  * ולא מטפסים — וכך גם אין צורך בהגנת CSRF.
  */
 
 const TOKEN_KEY = 'hazira:token';
-const GUEST_KEY = 'hazira:guest';
 
 const read = (key) => {
   try { return window.localStorage.getItem(key); } catch { return null; }
@@ -25,8 +22,6 @@ const write = (key, value) => {
 
 export const getToken = () => read(TOKEN_KEY);
 export const setToken = (token) => write(TOKEN_KEY, token);
-export const isGuest = () => read(GUEST_KEY) === '1';
-export const setGuest = (on) => write(GUEST_KEY, on ? '1' : null);
 
 async function call(path, { method = 'GET', body, token = getToken() } = {}) {
   const res = await fetch(path, {
@@ -45,7 +40,7 @@ async function call(path, { method = 'GET', body, token = getToken() } = {}) {
   return data;
 }
 
-/** האם השרת בכלל תומך בחשבונות. בלי מסד נתונים נשארים באורח בלבד. */
+/** האם השרת תומך בחשבונות. בלי מסד נתונים אי אפשר לשחק. */
 export async function accountsAvailable() {
   try {
     return (await call('/api/auth/status')).accounts === true;
@@ -59,7 +54,6 @@ export async function register({ username, password, displayName, email, referra
     method: 'POST', body: { username, password, displayName, email, referralCode }, token: null,
   });
   setToken(out.token);
-  setGuest(false);
   return out;
 }
 
@@ -73,14 +67,12 @@ export async function login({ username, password }) {
     method: 'POST', body: { username, password }, token: null,
   });
   setToken(out.token);
-  setGuest(false);
   return out;
 }
 
 export async function googleLogin(credential, referralCode) {
   const out = await call('/api/auth/google', { method: 'POST', body: { credential, referralCode }, token: null });
   setToken(out.token);
-  setGuest(false);
   return out;
 }
 

@@ -118,7 +118,7 @@ test('משחק מהיר משבץ שני ממתינים לאותו חדר, ומכ
 
   const first = mm.join({ name: 'דנה', categoryId: null });
   assert.equal(first.status, 'waiting');
-  assert.deepEqual(mm.status(first.ticket), { status: 'waiting' });
+  assert.deepEqual(mm.status(first.ticket), { status: 'waiting', waiting: 1, queueSeconds: 0 });
 
   const second = mm.join({ name: 'יוסי', categoryId: null });
   assert.equal(second.status, 'matched');
@@ -212,4 +212,19 @@ test('matched players have the same time to retrieve their room, even after a lo
   now += TICKET_TTL_MS;
   assert.equal(matcher.status(first.ticket), null);
   assert.equal(matcher.status(second.ticket), null);
+});
+
+test('matchmaking: distinct accounts pair, same account gets honest queue info', () => {
+  const rooms = { create: () => ({ code: 'ABCD', game: {} }) };
+  let now = 1000000;
+  const mm = new Matchmaker(rooms, () => now);
+  const a = mm.join({ name: 'א', roomId: 'classic', userId: 'u1' });
+  assert.equal(a.status, 'waiting'); assert.equal(a.waiting, 1);
+  const dup = mm.join({ name: 'א', roomId: 'classic', userId: 'u1' });
+  assert.equal(dup.sameAccount, true); assert.match(dup.message, /חשבון שני/);
+  now += 9000;
+  assert.equal(mm.status(a.ticket).queueSeconds, 9);
+  const b = mm.join({ name: 'ב', roomId: 'classic', userId: 'u2' });
+  assert.equal(b.status, 'matched'); assert.equal(b.code, 'ABCD');
+  assert.equal(mm.status(a.ticket).status, 'matched');
 });

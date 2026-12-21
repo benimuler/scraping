@@ -80,4 +80,10 @@ async function status(userId) {
     myRewardClaimed: !!(mine.rows[0]?.qualified_at),
   };
 }
-module.exports = { REWARD, MILESTONES, norm, ensureCode, record, qualify, status };
+async function inviterForCode(rawCode) {
+  const code = norm(rawCode);
+  if (!CODE_RE.test(code) || !db.enabled()) return null;
+  const found = await db.query('SELECT display_name FROM users WHERE referral_code=$1', [code]);
+  return found.rows[0] ? { inviterName: found.rows[0].display_name, reward: REWARD } : null;
+}
+module.exports = { REWARD, MILESTONES, norm, ensureCode, record, qualify, status, inviterForCode };

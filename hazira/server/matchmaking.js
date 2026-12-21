@@ -32,7 +32,9 @@ class Matchmaker {
       // אותו חשבון בשתי לשוניות לא משובץ מול עצמו (אחרת אפשר לחלוב גביעים
       // מהפסד וניצחון של אותו משתמש). הבקשה השנייה מקבלת את הכרטיס שכבר ממתין.
       if (userId && waiting.userId === userId) {
-        return { ticket: [...this.tickets].find(([, e]) => e === waiting)[0], status: 'waiting' };
+        const ticket = [...this.tickets].find(([, e]) => e === waiting)[0];
+        return { ticket, ...this.queueInfo(ticket), sameAccount: true,
+          message: 'החשבון הזה כבר מחכה בתור — כדי לשחק צריך חשבון שני במכשיר אחר' };
       }
       const room = this.rooms.create({
         mode: 'duel',
@@ -53,14 +55,23 @@ class Matchmaker {
     }
     const ticket = randomUUID();
     this.tickets.set(ticket, { name, categoryId, roomId: roomId || null, userId, code: null, createdAt: this.now() });
-    return { ticket, status: 'waiting' };
+    return { ticket, ...this.queueInfo(ticket) };
+  }
+
+  queueInfo(ticket) {
+    const entry = this.tickets.get(ticket);
+    if (!entry) return { status: 'waiting', waiting: 0, queueSeconds: 0 };
+    if (entry.code) return { status: 'matched', code: entry.code };
+    const waiting = [...this.tickets.values()]
+      .filter((e) => !e.code && (e.roomId || null) === (entry.roomId || null)).length;
+    return { status: 'waiting', waiting,
+      queueSeconds: Math.max(0, Math.floor((this.now() - entry.createdAt) / 1000)) };
   }
 
   status(ticket) {
     this.sweep();
-    const entry = this.tickets.get(ticket);
-    if (!entry) return null;
-    return entry.code ? { status: 'matched', code: entry.code } : { status: 'waiting' };
+    if (!this.tickets.has(ticket)) return null;
+    return this.queueInfo(ticket);
   }
 
   leave(ticket) {
