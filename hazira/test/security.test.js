@@ -84,6 +84,7 @@ test('כותרות אבטחה על תשובות HTTP ובלי X-Powered-By', asy
     assert.equal(res.status, 200);
     assert.match(res.headers.get('content-security-policy') || '', /default-src 'self'/);
     assert.match(res.headers.get('content-security-policy') || '', /frame-ancestors 'none'/);
+    assert.match(res.headers.get('content-security-policy') || '', /connect-src[^;]*https:\/\/play\.google\.com\/billing/);
     assert.equal(res.headers.get('x-content-type-options'), 'nosniff');
     assert.equal(res.headers.get('x-frame-options'), 'DENY');
     assert.equal(res.headers.get('x-powered-by'), null);

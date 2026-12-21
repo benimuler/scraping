@@ -43,9 +43,9 @@
   <section class="screen center" id="s-welcome" hidden>
     <div class="logo">דו קרב <span>תמונות</span></div>
     <div class="welcome-art" aria-hidden="true"><span class="wa-card wa-a">🏆</span><span class="wa-vs">נגד</span><span class="wa-card wa-b">⚡</span></div>
-    <p class="welcome-tag">שני שחקנים, תמונה אחת, מי אומר ראשון מה רואים?</p>
+    <p class="welcome-tag">מי מזהה את התמונה ראשון?</p>
     <h1 class="welcome-title">הרשמה למשחק</h1>
-    <p class="muted welcome-note" id="welcome-note">רק משתמשים רשומים יכולים לשחק ולהזמין חברים. ההתקדמות נשמרת בין מכשירים ונכנסת לטבלת השיאים.</p>
+    <p class="muted welcome-note" id="welcome-note">ההתקדמות נשמרת בחשבון.</p>
     <div class="decide-buttons action-stack">
       <button class="btn primary lg block" id="go-register">יצירת חשבון חדש</button>
       <button class="btn secondary lg block" id="go-login">כבר יש לי חשבון</button>
@@ -90,7 +90,7 @@
       <button class="btn primary block lg" type="submit" id="auth-submit" disabled>הרשמה</button>
       <div class="error" id="auth-error" role="alert" hidden></div>
       <p class="auth-switch"><span id="auth-switch-note">כבר יש חשבון?</span> <button class="linklike" type="button" id="auth-switch">כניסה</button></p>
-      <p class="hint auth-legal">בהמשך אתם מסכימים ל<a href="/privacy.html">מדיניות הפרטיות</a> ולמחיקת חשבון בכל עת מהפרופיל.</p>
+      <p class="hint auth-legal"><a href="/privacy.html">מדיניות הפרטיות</a></p>
     </form>
   </section>
 
@@ -114,25 +114,25 @@
         <select id="f-cat" name="categoryId"></select>
       </div>
       <div class="field" id="rooms-field" hidden>
-        <label class="rooms-title">בחרו חדר · משחק אקראי על גביעים</label>
+        <label class="rooms-title">בחרו חדר</label>
         <div id="daily-claim" hidden><div class="streak" id="daily-streak"></div><button type="button" class="btn ghost block" id="daily-btn"></button></div>
         <div id="features-box" hidden></div><div class="room-cards" id="room-cards"></div>
       </div>
-      <p class="muted hint" id="friend-note" hidden>משחק חבר עולה כמו החדר שנבחר (מטבעות + 2 ברקים) ומשחקים על גביעים. פתחו הזמנה ושלחו קוד, או הצטרפו עם קוד שקיבלתם.</p>
+      <p class="muted hint" id="friend-note" hidden>אותה עלות וגביעים כמו בחדר שנבחר.</p>
       <button class="btn primary block lg" type="button" id="friend-create" hidden>פתיחת הזמנה לחבר</button>
       <button class="btn secondary block lg" type="submit" id="join-submit">הצטרפות עם קוד</button>
       <a class="btn secondary block" id="friend-link" href="/player.html?friend=1" hidden>משחק חבר עם קוד הזמנה</a>
-      <div class="field" id="referral-box" hidden>
-        <label>הזמינו חבר, קבלו 500 מטבעות</label>
-        <p class="muted hint">כשחבר חדש נרשם מהקישור שלכם ומסיים משחק ראשון על גביעים, שניכם מקבלים 500 מטבעות. 3 חברים: עוד 1,000. 10 חברים: עוד 5,000.</p>
+      <details class="home-more" id="referral-details"><summary>👥 הזמנת חברים</summary><div class="field" id="referral-box" hidden>
+        <label>הזמינו חבר · +500 🪙 לשניכם</label>
+        <p class="muted hint">אחרי המשחק הראשון שלו. 3 חברים: +1,000 · 10: +5,000</p>
         <p class="muted hint" id="referral-progress"></p>
         <input id="referral-link" readonly dir="ltr">
         <button class="btn secondary block" type="button" id="referral-share">שיתוף הזמנה לחבר</button>
         <button class="btn ghost block" type="button" id="referral-copy">העתקת קישור</button>
-      </div>
+      </div></details>
       <div class="error" id="join-error" role="alert" hidden></div>
     </form>
-    <p class="muted" style="text-align:center;margin-top:14px"><a href="/privacy.html" style="color:inherit">פרטיות ומחיקת חשבון</a></p>
+    <p class="muted" style="text-align:center;margin-top:8px"><a href="/privacy.html" style="color:inherit">פרטיות</a></p>
   </section>
 
   <!-- ממתינים לתחילת המשחק -->

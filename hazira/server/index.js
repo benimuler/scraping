@@ -52,7 +52,8 @@ app.disable('x-powered-by');
 // הגבלת הקצב הייתה חוסמת את כל המשתמשים יחד ככתובת אחת.
 if (process.env.RENDER_EXTERNAL_URL || process.env.TRUST_PROXY === '1') app.set('trust proxy', 1);
 
-// כותרות אבטחה. CSP מתיר רק את עצמנו, את סקריפט הכניסה של Google
+// כותרות אבטחה. CSP מתיר רק את עצמנו, כניסת Google, מזהה Play Billing
+// (בלי זה Chrome חוסם PaymentRequest) 
 // ותמונות חיצוניות (ויקימדיה); בלי eval ובלי סקריפטים מוטבעים.
 app.use((req, res, next) => {
   res.set({
@@ -61,7 +62,7 @@ app.use((req, res, next) => {
       "script-src 'self' https://accounts.google.com",
       "style-src 'self' 'unsafe-inline' https://accounts.google.com",
       "img-src 'self' data: https:",
-      "connect-src 'self' ws: wss: https://accounts.google.com",
+      "connect-src 'self' ws: wss: https://accounts.google.com https://play.google.com/billing",
       "frame-src https://accounts.google.com",
       "font-src 'self' data:",
       "media-src 'self'",

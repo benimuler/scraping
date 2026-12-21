@@ -231,10 +231,28 @@ async function ensureDigitalGoods() {
 }
 function purchaseErrorText(err) {
   const msg = `${err?.name || ''} ${err?.message || ''}`;
-  if (/itemUnavailable/i.test(msg)) return 'החבילה לא זמינה לחשבון Google או למדינה של הטלפון הזה';
-  if (/itemAlreadyOwned/i.test(msg)) return 'החבילה כבר בבעלות החשבון ועדיין לא נצרכה';
-  if (/clientAppUnavailable|unsupported|NotSupported/i.test(msg)) return 'הרכישה זמינה רק באפליקציה שהותקנה מ־Google Play, לא בדפדפן או בקובץ שהותקן ידנית';
-  return `הרכישה נכשלה (${err?.name || 'שגיאה'}${err?.message ? `: ${err.message}` : ''})`;
+  if (/itemUnavailable/i.test(msg)) return 'החבילה לא זמינה לחשבון Google או למדינה של הטלפון הזה. בדקו שחשבון Google ב־Play הוא ישראלי ושאמצעי התשלום תקף.';
+  if (/itemAlreadyOwned/i.test(msg)) return 'החבילה כבר בבעלות חשבון Google ועדיין לא נצרכה. סגרו ופתחו את האפליקציה כדי שהרכישה תאומת.';
+  if (/clientAppUnavailable|unsupported|NotSupported/i.test(msg)) return 'Google Play Billing לא זמין בחלון הזה. פתחו את המשחק מהאייקון של האפליקציה שהותקנה מ־Google Play (לא מקישור בדפדפן או בוואטסאפ), ודאו ש־Chrome מעודכן ומוגדר כדפדפן ברירת המחדל, ונסו שוב.';
+  if (/AbortError|user.*cancel|cancel/i.test(msg)) return 'הרכישה בוטלה לפני שהושלמה. לא חויבתם, אפשר לנסות שוב.';
+  if (/Content Security Policy|payment method identifier/i.test(msg)) return 'חלון התשלום של Google Play נחסם בהגדרות האבטחה של האתר. עדכנו את האפליקציה ונסו שוב.';
+  if (/NotAllowed|SecurityError/i.test(msg)) return 'הדפדפן חסם את חלון התשלום. פתחו את המשחק מהאייקון של האפליקציה ונסו שוב.';
+  if (/Missing receipt/i.test(msg)) return 'Google Play לא החזירה אישור רכישה. לא חויבתם דרך המשחק, אפשר לנסות שוב.';
+  if (/network|fetch|timeout/i.test(msg)) return 'אין חיבור יציב לשרת. בדקו את החיבור ונסו שוב.';
+  return `הרכישה נכשלה (${err?.name || 'שגיאה'}${err?.message ? `: ${err.message}` : ''}). אפשר לנסות שוב.`;
+}
+function showPurchaseNote(text) {
+  const note = document.querySelector('.store-note');
+  if (note) { note.textContent = text; note.setAttribute('role', 'alert'); }
+  toast(text);
+}
+function reenablePackButtons() {
+  // A failed/canceled checkout must never leave packs dimmed: only a
+  // genuinely pending receipt for that pack keeps its button disabled.
+  const ctx = purchaseContext();
+  for (const b of document.querySelectorAll('[data-pack]')) {
+    b.disabled = !!(ctx && purchases.pending(ctx.id, b.dataset.pack));
+  }
 }
 const purchaseContext = () => {
   const token = auth.getToken();
@@ -255,7 +273,7 @@ const purchases = createPurchaseRecovery({
   },
   onError({ status, reason }) {
     const texts = { pending:'התשלום ב־Google Play עדיין ממתין לאישור, הקריסטלים יתווספו אחרי האישור', canceled:'הרכישה בוטלה ב־Google Play', 'invalid-token':'Google Play לא אישרה את הרכישה הזו', 'already-consumed':'הרכישה כבר נוצלה', refunded:'הרכישה הוחזרה ולא ניתן לזכות אותה', 'play-error':'שרת Google Play לא ענה, ננסה שוב אוטומטית' };
-    toast(texts[reason] || (status===409 ? 'הרכישה שייכת לחשבון משחק אחר' : 'לא ניתן לאמת את הרכישה כרגע'));
+    showPurchaseNote(texts[reason] || (status===409 ? 'הרכישה שייכת לחשבון משחק אחר' : `לא ניתן לאמת את הרכישה כרגע (שרת ${status}). אפשר לנסות שוב.`));
   },
   onResult(out) {
     profile = { ...profile, coins: out.coins, gems: out.gems, energy: out.energy, energyNextInMs: out.energyNextInMs };
@@ -316,13 +334,22 @@ document.addEventListener('click', async (e) => {
     purchases.remember(ctx.id, receipt);
     const status = await purchases.submit(ctx, receipt);
     await response.complete(status === 'complete' ? 'success' : status === 'rejected' ? 'fail' : 'unknown').catch(() => {});
-    if (status === 'retry' && isCurrentPurchaseAccount(ctx)) toast('הרכישה עדיין בבדיקה. ננסה שוב אוטומטית בחשבון הזה.');
+    if (status === 'retry' && isCurrentPurchaseAccount(ctx)) showPurchaseNote('הרכישה עדיין בבדיקה. ננסה שוב אוטומטית בחשבון הזה.');
     if (status === 'rejected' && isCurrentPurchaseAccount(ctx)) /* onError already showed the exact reason */;
   } catch (err) {
     if (response) await response.complete('unknown').catch(() => {});
-    if (isCurrentPurchaseAccount(ctx) && (response || err?.name !== 'AbortError')) toast(purchaseErrorText(err));
+    digitalGoods = null; // force a fresh Digital Goods service on retry
+    if (isCurrentPurchaseAccount(ctx)) showPurchaseNote(purchaseErrorText(err));
   } finally {
     checkoutOpen = false;
+    btn.disabled = false;
+    reenablePackButtons();
+    if (openOverlay === 'store') {
+      const noteText = document.querySelector('.store-note')?.textContent;
+      renderStore();
+      if (noteText && !noteText.startsWith('הרכישה מתבצעת')) showPurchaseNote(noteText);
+    }
+    reenablePackButtons();
     renderRankedRooms();
   }
 });
@@ -819,11 +846,12 @@ async function loadFeatures() {
     const f = featuresState, box = $('features-box');
     const missions = f.missions.map(m => `<div class="mission"><span>${esc(m.nameHe)} · ${m.progress}/${m.target}</span>${m.claimed ? '<b>נאסף ✓</b>' : m.progress >= m.target ? `<button type="button" class="btn primary" data-mission="${m.id}">אספו ${m.reward} 🪙</button>` : `<span>${m.reward} 🪙</span>`}</div>`).join('');
     const friends = f.friendBoard?.length ? `<div class="hint">חברים: ${f.friendBoard.map(x => `${x.online ? '🟢' : '⚪'} ${esc(x.name)} (${x.trophies}🏆)`).join(' · ')}</div>` : '';
-    box.innerHTML = `<div class="features-card">
+    const claimable = f.missions.some(m => !m.claimed && m.progress >= m.target);
+    box.innerHTML = `<details class="home-more" ${claimable ? 'open' : ''}><summary>🏅 ליגה ומשימות${claimable ? ' · יש פרס לאסוף 🎁' : ''}</summary><div class="features-card">
       ${f.notifications.map(n => `<div class="notice">🔔 ${esc(n.text)}</div>`).join('')}
       <div><b>🏅 ליגה שבועית: ${esc(f.weekly.league.nameHe)}</b> · ${f.weekly.points} נק׳${f.weekly.next ? ` · עוד ${f.weekly.toNext} לליגת ${esc(f.weekly.next.nameHe)}` : ''}${f.weekly.promotionZone ? ' · אזור עלייה 🔥' : ''}${f.weekly.demotionRisk ? ' · סכנת ירידה ⚠️' : ''}</div>
-      <div>📅 קטגוריית היום: <b>${esc(f.categoryOfDay?.name || '')}</b> · ניצחון בה = +${f.categoryBonus} 🪙 ${f.categoryBonusClaimed ? '(נאסף היום ✓)' : ''}</div>
-      <div class="missions-title">🎯 משימות יומיות</div>${missions}${friends}</div>`;
+      <div>📅 היום: <b>${esc(f.categoryOfDay?.name || '')}</b> · +${f.categoryBonus} 🪙 ${f.categoryBonusClaimed ? '✓' : ''}</div>
+      <div class="missions-title">🎯 משימות יומיות</div>${missions}${friends}</div></details>`;
     box.hidden = false;
     box.querySelectorAll('[data-mission]').forEach(b => b.addEventListener('click', async () => {
       const r = await fetch('/api/me/missions/claim', { method: 'POST', headers: { authorization: `Bearer ${auth.getToken()}`, 'content-type': 'application/json' }, body: JSON.stringify({ id: b.dataset.mission }) });
@@ -831,7 +859,7 @@ async function loadFeatures() {
     }));
     if (!f.tutorialDone && !localStorage.getItem('hazira:tutorial')) {
       localStorage.setItem('hazira:tutorial', '1');
-      toast('איך משחקים? בחרו חדר, תמונה תופיע — אמרו את התשובה בקול או הקלידו. ראשון לשני ניצחונות לוקח גביעים!', 8000);
+      toast('אמרו מה רואים בתמונה. ראשון ל־2 ניצחונות מנצח!', 6000);
       fetch('/api/me/tutorial-done', { method: 'POST', headers: { authorization: `Bearer ${auth.getToken()}` } }).catch(() => {});
     }
   } catch {}
@@ -1038,16 +1066,16 @@ function renderStore() {
   const packs = [...(economyConfig.billing?.packs?.length ? economyConfig.billing.packs : [
     { id:'gems_100', gems:100, priceIls:3.5 }, { id:'gems_550', gems:550, priceIls:14.9 },
     { id:'gems_1200', gems:1200, priceIls:29.9 }, { id:'gems_2800', gems:2800, priceIls:59.9 }])].sort((a,b)=>a.gems-b.gems);
-  const canBuy = !!economyConfig.billing?.enabled && 'getDigitalGoodsService' in window;
-  const crystals = `${featuresState?.firstPurchaseBonusAvailable ? `<div class="notice">🎁 חבילת רכישה ראשונה: כל חבילת קריסטלים + ${featuresState.firstPurchaseBonusCoins.toLocaleString('he-IL')} מטבעות בונוס!</div>` : ''}<h3 class="store-sec">קריסטלים בתשלום</h3><div class="store-grid crystal-grid">${packs.map((pk) => `
+  const canBuy = !!economyConfig.billing?.enabled;
+  const crystals = `${featuresState?.firstPurchaseBonusAvailable ? `<div class="notice">🎁 רכישה ראשונה: +${featuresState.firstPurchaseBonusCoins.toLocaleString('he-IL')} 🪙 בונוס</div>` : ''}<h3 class="store-sec">קריסטלים בתשלום</h3><div class="store-grid crystal-grid">${packs.map((pk) => `
     <button type="button" class="store-item crystal-pack" data-pack="${esc(pk.id)}" ${canBuy ? '' : 'disabled'}>
       ${pk.id === 'gems_2800' ? '<span class="best-value">הכי משתלם</span>' : pk.id === 'gems_1200' ? '<span class="best-value popular">הכי פופולרי</span>' : ''}
       <span class="amt">${pk.gems}</span><span class="ico">${ICON.gem}</span>
       <span>קריסטלים</span><span class="price" data-pack-price="${esc(pk.id)}">₪${Number(pk.priceIls).toFixed(2)}</span>
     </button>`).join('')}</div>
-    <p class="store-note">${canBuy ? 'הרכישה מתבצעת דרך Google Play.' : 'הרכישה זמינה באפליקציית Android דרך Google Play. בדפדפן אפשר לראות את החבילות והמחירים, אבל אי אפשר להשלים קנייה.'}</p>`;
+    <p class="store-note">${canBuy ? 'הרכישה מתבצעת דרך Google Play.' : 'הרכישה אינה זמינה כרגע בשרת. נסו שוב מאוחר יותר.'}</p>`;
   $('store-body').innerHTML = `${crystals}${sec('אנרגיה', 'energy')}${sec('מטבעות', 'coins')}${sec('כרטיסי אירוע', 'tickets')}`;
-  if (canBuy) refreshCrystalPrices(packs);
+  if (canBuy && 'getDigitalGoodsService' in window) refreshCrystalPrices(packs);
 }
 
 function openStore() {

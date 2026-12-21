@@ -288,6 +288,22 @@ function prepareAnswer(raw, { morph = true, partial = true } = {}) {
 }
 
 /** הערך המספרי של התשובה (ספרות בכינוי, או מילות מספר), או null. */
+/** Canonical clock time of an item answer, or null if not a clock item. */
+function itemClock(item) {
+  const { parseClock } = require('./hebrew-number');
+  const explicit = item.clock === true || /\/media\/clock\//.test(String(item.image || ''));
+  const value = parseClock(item.answer);
+  if (value === null) return null;
+  if (explicit) return value;
+  // Non-clock categories: only a phrase that unambiguously says a time
+  // (חצי/רבע/דקות or hour+minutes) counts, so a plain count answer
+  // like "שלוש" is never judged as 3:00.
+  const tokens = normalize(item.answer).split(' ').filter(Boolean);
+  // Whole tokens only: "ארבעים" contains רבע as a substring but is a
+  // plain number, and "שש עשרה" (16) must not become 6:10.
+  return tokens.some((t) => ['וחצי', 'ורבע', 'חצי', 'רבע', 'דקות'].includes(t) || /^ל(אחת|שתיים|שלוש|ארבע|חמש|שש|שבע|שמונה|תשע|עשר)$/.test(t)) ? value : null;
+}
+
 function itemNumber(item) {
   const digits = (item.aliases || []).find((a) => /^\d{1,4}$/.test(String(a).trim()));
   if (digits !== undefined) return Number(String(digits).trim());
@@ -305,7 +321,8 @@ function prepareItem(item) {
   return {
     ...item,
     _number: itemNumber(item),
-    _accepted: accepted.map((a) => prepareAnswer(a, { morph: !item.noMorph && itemNumber(item) === null, partial: !item.noPartial })),
+    _clock: itemClock(item),
+    _accepted: accepted.map((a) => prepareAnswer(a, { morph: !item.noMorph && itemNumber(item) === null && itemClock(item) === null, partial: !item.noPartial })),
     _maxWords: Math.max(1, ...accepted.map((a) => tokenize(a).length)),
     _rivals: (item.rivals || []).map((r) => prepareAnswer(r)),
   };
@@ -559,6 +576,21 @@ function judge(transcript, preparedItem, { typed = false } = {}) {
         ? { verdict: 'correct', score: 1, matched: item.answer, heard: last }
         : { verdict: 'none', score: 0, matched: null, heard: last };
     }
+  }
+  // תשובת שעון: ספרות (3:30, 15:45), מילים בעברית או באנגלית — כולן
+  // מתנרמלות לאותה שעה קנונית. החלון הארוך ביותר שהוא שעה קובע.
+  if (item._clock !== null && item._clock !== undefined) {
+    const { parseClock } = require('./hebrew-number');
+    const tokens = tokenize(transcript);
+    for (let len = Math.min(8, tokens.length); len >= 1; len--) {
+      const heard = tokens.slice(-len).join(' ');
+      const value = parseClock(heard);
+      if (value === null) continue;
+      return value === item._clock
+        ? { verdict: 'correct', score: 1, matched: item.answer, heard }
+        : { verdict: 'none', score: 0, matched: null, heard };
+    }
+    return { verdict: 'none', score: 0, matched: null, heard: null };
   }
   // תשובה מספרית: כל צורה נכונה של המספר (זכר/נקבה, ספרות) מתקבלת.
   // החלון הארוך ביותר שהוא מספר קובע, כך ש"עשרים ואחד" אינו "עשרים".

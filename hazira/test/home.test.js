@@ -20,7 +20,7 @@ test('הבית נכנס ישר למשחק האקראי בלי מסך ביניי�
     // מסך השחקן עצמו: חדרים/בונוס/חנות וכניסת רשומים.
     assert.match(html, /id="rooms-field"/);
     assert.match(html, /id="daily-claim"/);
-    assert.match(html, /רק משתמשים רשומים יכולים לשחק/);
+    assert.match(html, /ההתקדמות נשמרת בחשבון/);
     // משחק חבר הוא פעולה משנית בתוך המסך.
     assert.match(html, /id="friend-link" href="\/player\.html\?friend=1"/);
     // אין מסך ביניים עם כפתורי בחירה והסברים.

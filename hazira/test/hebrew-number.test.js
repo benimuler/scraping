@@ -28,3 +28,35 @@ test('פריט בלי כינוי ספרתי (שעון) לא נשפט כמספר'
   const clock = prepareItem({ image: '/c.svg', answer: 'תשע שלושים וחמש', aliases: [] });
   assert.notEqual(judge('ארבעים וארבע', clock).verdict, 'correct');
 });
+
+const { parseClock } = require('../server/hebrew-number');
+const { prepareCategory } = require('../server/judge');
+
+test('parseClock: ספרות, מילים בעברית ובאנגלית לאותה שעה', () => {
+  const cases = {
+    '3:30': 210, '03:30': 210, '15:30': 210, '3 30': 210, '330': 210,
+    'שלוש וחצי': 210, 'שלוש שלושים': 210, 'three thirty': 210, 'half past three': 210,
+    '15:45': 225, 'רבע לארבע': 225, 'quarter to four': 225, 'שלוש ארבעים וחמש': 225,
+    '9:35': 575, 'תשע שלושים וחמש': 575, 'nine thirty five': 575,
+    '12:00': 0, 'שתים עשרה': 0, '0:30': 30, 'אחת עשרה וחצי': 690,
+    '1:25': 85, 'אחת עשרים וחמש': 85, '9:05': 545, 'תשע אפס חמש': 545,
+    'השעה שלוש וחצי': 210, 'בשעה 3:30': 210, 'עשרים לארבע': 220,
+    '3:60': null, '25:00': null, 'כלב': null, 'ארבעים וארבע': null,
+  };
+  for (const [text, want] of Object.entries(cases)) assert.equal(parseClock(text), want, text);
+});
+
+test('קטגוריית שעון: כל פריט מתקבל בספרות ובמילים, שעה שגויה נדחית', () => {
+  const clock = prepareCategory(require('../content/packs/clock.json').items);
+  assert.equal(clock.length, 84);
+  for (const it of clock) {
+    const [, h, min] = it.image.match(/(\d+)-(\d+)\.svg/).map(Number);
+    const mm = String(min).padStart(2, '0');
+    for (const said of [it.answer, `${h}:${mm}`, `${String(h).padStart(2, '0')}:${mm}`,
+      ...(h < 12 ? [`${h + 12}:${mm}`] : []), `נראה לי ${h}:${mm}`]) {
+      assert.equal(judge(said, it).verdict, 'correct', `${said} → ${it.answer}`);
+    }
+    const wrong = `${h}:${String((min + 1) % 60).padStart(2, '0')}`;
+    assert.notEqual(judge(wrong, it).verdict, 'correct', `${wrong} → ${it.answer}`);
+  }
+});

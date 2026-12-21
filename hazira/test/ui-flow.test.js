@@ -31,7 +31,7 @@ test('unregistered users cannot reach game or invite actions',()=>{
 test('shop always shows crystal packs and prices, purchase only in app',()=>{
   assert.match(js,/קריסטלים בתשלום/);
   for(const price of ['3.5','14.9','29.9','59.9']) assert.ok(js.includes(price),price);
-  assert.match(js,/הרכישה זמינה באפליקציית Android דרך Google Play/);
+  assert.match(js,/Google Play Billing לא זמין בחלון הזה/);
   assert.match(js,/canBuy \? '' : 'disabled'/);
 });
 
@@ -63,4 +63,16 @@ test('small phones fit without side clipping',()=>{
   assert.match(css,/@media \(max-width:400px\)/);
   assert.match(css,/@media \(max-width:340px\)/);
   assert.match(css,/@media \(max-height:620px\)/);
+});
+test('purchase failure re-enables pack buttons and shows exact reason',()=>{
+  assert.match(js,/function reenablePackButtons/);
+  assert.match(js,/btn\.disabled = false;\s+reenablePackButtons\(\)/);
+  assert.match(js,/function showPurchaseNote/);
+  assert.match(js,/Google Play Billing לא זמין בחלון הזה/);
+  assert.match(js,/const canBuy = !!economyConfig\.billing\?\.enabled;/);
+  assert.doesNotMatch(js,/canBuy = .*getDigitalGoodsService/);
+});
+test('compact home: missions/referral collapsible, short copy',()=>{
+  assert.match(html,/home-more/); assert.match(js,/ליגה ומשימות/);
+  assert.match(css,/Compact home/); assert.match(css,/\.room-card \.art\{height:34px\}/);
 });

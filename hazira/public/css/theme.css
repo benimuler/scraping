@@ -264,3 +264,17 @@ img,svg,video,canvas{max-width:100%}
   .controls .btn{min-height:54px}
   .room-card .art{height:44px}
 }
+
+/* Compact home: one screen, play first */
+#s-join .logo{font-size:1.6rem;margin:2px 0 6px}
+#s-join .join-card{padding:12px;gap:10px}
+.home-more{border:1px solid rgba(255,255,255,.14);border-radius:14px;padding:10px 12px;background:rgba(255,255,255,.04)}
+.home-more>summary{cursor:pointer;font-weight:800;list-style:none}
+.home-more>summary::-webkit-details-marker{display:none}
+.home-more .features-card{margin:8px 0 0;padding:10px}
+.room-cards{gap:8px}
+.room-card .art{height:34px}
+.room-card .body{padding:7px 12px 9px;gap:4px}
+.streak{display:none}
+#daily-claim{margin:0 0 8px}
+@media (max-height:700px){#s-join .logo{font-size:1.3rem}.room-card .art{height:24px}}
