@@ -238,7 +238,7 @@ T('רכישה מאומתת מזכה פעם אחת, גם במקביל, וצורכ
 T('ברקים: מדורג עולה שני ברקים, אפס חוסם, אחד חוזר אחרי חצי שעה; ידידות חופשי', async () => {
   const a = await newUser('ברק1'); const b = await newUser('ברק2');
   let me = await get('/api/me', a.token);
-  assert.equal(me.profile.energy, 6);
+  assert.equal(me.profile.energy, 10);
   const code = await match(a, b);
   const [ca, cb] = await startBoth(code, a, b);
   assert.equal((await profileOf(a)).energy, 4);
@@ -252,11 +252,11 @@ T('ברקים: מדורג עולה שני ברקים, אפס חוסם, אחד ח
   const friendly = await post('/api/quickmatch', { name: a.name }, a.token);
   assert.equal(friendly.status, 400); // חייבים לבחור חדר; אין משחק חינם
   // 31 דקות אחרי: ברק אחד חזר, ו-/api/me מדווח נכון
-  await accounts.saveProfile(a.id, { ...(await profileOf(a)), energy: 0, energyAt: Date.now() - 31 * 60 * 1000 });
+  await accounts.saveProfile(a.id, { ...(await profileOf(a)), energy: 0, energyAt: Date.now() - 16 * 60 * 1000 });
   me = await get('/api/me', a.token);
   assert.equal(me.profile.energy, 1);
   assert.equal((await post('/api/quickmatch', { name: a.name, roomId: 'classic' }, a.token)).status, 403); // 1 < 2
-  assert.ok(me.profile.energyNextInMs > 28 * 60 * 1000 && me.profile.energyNextInMs <= 30 * 60 * 1000);
+  assert.ok(me.profile.energyNextInMs > 13 * 60 * 1000 && me.profile.energyNextInMs <= 15 * 60 * 1000);
 });
 
 T('חבילות legacy לא ניתנות לרכישה, גם עם Play מוגדר', async () => {
@@ -271,7 +271,7 @@ T('חבילות legacy לא ניתנות לרכישה, גם עם Play מוגדר
       assert.equal(r.status, 400, productId);
     }
     const p = await profileOf(a);
-    assert.equal(p.coins, 500); assert.equal(p.gems, 100); assert.equal(p.energy, 6);
+    assert.equal(p.coins, 500); assert.equal(p.gems, 100); assert.equal(p.energy, 10);
   } finally {
     billing._test.reset();
     delete process.env.PLAY_PACKAGE_NAME; delete process.env.PLAY_SERVICE_ACCOUNT_JSON;

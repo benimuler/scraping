@@ -153,7 +153,7 @@ let economyConfig = null;
 // ⚡ ברקים: השרת שולח כמה יש ובעוד כמה זמן יחזור הבא; הלקוח רק סופר לאחור.
 let energyBase = { key: '', at: 0 };
 function energyNow() {
-  const max = economyConfig?.energyMax ?? 6;
+  const max = economyConfig?.energyMax ?? 10;
   const regen = economyConfig?.energyRegenMs ?? 1800000;
   let e = Number.isFinite(profile.energy) ? profile.energy : max;
   const key = `${e}|${profile.energyNextInMs}`;
@@ -1087,9 +1087,9 @@ function renderStore() {
     { id:'gems_100', gems:100, priceIls:3.5 }, { id:'gems_550', gems:550, priceIls:14.9 },
     { id:'gems_1200', gems:1200, priceIls:29.9 }, { id:'gems_2800', gems:2800, priceIls:59.9 }])].sort((a,b)=>a.gems-b.gems);
   const canBuy = !!economyConfig.billing?.enabled;
-  const crystals = `${featuresState?.firstPurchaseBonusAvailable ? `<div class="notice">🎁 רכישה ראשונה: +${featuresState.firstPurchaseBonusCoins.toLocaleString('he-IL')} 🪙 בונוס</div>` : ''}<h3 class="store-sec">קריסטלים בתשלום</h3><div class="store-grid crystal-grid">${packs.map((pk) => `
+  const crystals = `${featuresState?.firstPurchaseBonusAvailable ? `<div class="notice">🎁 רכישה ראשונה: +${featuresState.firstPurchaseBonusCoins.toLocaleString('he-IL')} 🪙 בונוס</div>` : ''}<p class="muted hint">🎁 הטבת השקה: עד 10 ברקים, ברק חוזר כל 15 דקות</p><h3 class="store-sec">קריסטלים בתשלום</h3><div class="store-grid crystal-grid">${packs.map((pk) => `
     <button type="button" class="store-item crystal-pack" data-pack="${esc(pk.id)}" ${canBuy ? '' : 'disabled'}>
-      ${pk.id === 'gems_2800' ? '<span class="best-value">הכי משתלם</span>' : pk.id === 'gems_1200' ? '<span class="best-value popular">הכי פופולרי</span>' : ''}
+      
       <span class="amt">${pk.gems}</span><span class="ico">${ICON.gem}</span>
       <span>קריסטלים</span><span class="price" data-pack-price="${esc(pk.id)}">₪${Number(pk.priceIls).toFixed(2)}</span>
     </button>`).join('')}</div>

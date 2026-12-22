@@ -140,33 +140,33 @@ test('הגדרות ציבוריות: כל החדרים זמינים והבונו
 
 // ------------------------------------------------------------- ברקים
 
-test('ברקים: חשבון בלי שדה מתחיל מלא (6), בלי טיימר', () => {
+test('ברקים: חשבון בלי שדה מתחיל מלא (10), בלי טיימר', () => {
   const s = economy.energyState({}, 1_000_000);
-  assert.equal(s.energy, 6); assert.equal(s.nextInMs, 0);
+  assert.equal(s.energy, 10); assert.equal(s.nextInMs, 0);
 });
 
-test('ברקים: אחד חוזר כל 30 דקות מחותמת הזמן, עד תקרה של 6', () => {
+test('ברקים: אחד חוזר כל 15 דקות מחותמת הזמן, עד תקרה של 10', () => {
   const t0 = 10_000_000;
-  const half = 30 * 60 * 1000;
+  const half = 15 * 60 * 1000;
   const p = { energy: 2, energyAt: t0 };
   assert.deepEqual(economy.energyState(p, t0 + 1000).energy, 2);
   assert.equal(economy.energyState(p, t0 + 1000).nextInMs, half - 1000);
   const after70 = economy.energyState(p, t0 + 70 * 60 * 1000);
-  assert.equal(after70.energy, 4); assert.equal(after70.nextInMs, 20 * 60 * 1000);
-  assert.equal(economy.energyState(p, t0 + 100 * half).energy, 6);
+  assert.equal(after70.energy, 6); assert.equal(after70.nextInMs, 5 * 60 * 1000);
+  assert.equal(economy.energyState(p, t0 + 100 * half).energy, 10);
   assert.equal(economy.energyState(p, t0 + 100 * half).nextInMs, 0);
 });
 
 test('ברקים: כניסה למדורג עולה 2 ברקים; אפס ברקים חוסם בלי לגעת במטבעות', () => {
   const ok = economy.chargeEntry({ coins: 500 }, 'classic');
-  assert.equal(ok.ok, true); assert.equal(ok.profile.energy, 4); assert.equal(ok.profile.coins, 450);
+  assert.equal(ok.ok, true); assert.equal(ok.profile.energy, 8); assert.equal(ok.profile.coins, 450);
   const none = economy.chargeEntry({ coins: 500, energy: 0, energyAt: Date.now() }, 'classic');
   assert.equal(none.ok, false); assert.equal(none.reason, 'no-energy'); assert.equal(none.profile.coins, 500);
 });
 
 test('ברקים: החזר כניסה מחזיר גם את הברק; ברקים שנקנו מעל 6 לא נחתכים', () => {
   const spent = economy.chargeEntry({ coins: 500 }, 'classic').profile;
-  assert.equal(economy.refundEntry(spent, 'classic').profile.energy, 6);
+  assert.equal(economy.refundEntry(spent, 'classic').profile.energy, 10);
   const rich = economy.chargeEntry({ coins: 500, energy: 9 }, 'classic').profile;
   assert.equal(rich.energy, 7);
   assert.equal(economy.withEconomy(rich).energy, 7);
@@ -186,7 +186,7 @@ test('חנות: קנייה בקריסטלים מנכה ומוסיפה, כישל�
 test('חנות: אנרגיה נוספת על מה שחזר, ומעל התקרה בלי טיימר', () => {
   const t = 5_000_000;
   const r = economy.buyItem({ gems: 100, energy: 1, energyAt: t - 65 * 60 * 1000 }, 'energy_2', t);
-  assert.equal(r.profile.energy, 5); // 1 + 2 שחזרו + 2 שנקנו
+  assert.equal(r.profile.energy, 7); // 1 + 4 שחזרו + 2 שנקנו
   assert.ok(r.profile.energyNextInMs > 0);
   const big = economy.buyItem({ gems: 400, energy: 4, energyAt: t }, 'energy_26', t);
   assert.equal(big.profile.energy, 30); assert.equal(big.profile.energyNextInMs, 0);

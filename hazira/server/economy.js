@@ -122,7 +122,7 @@ const DAILY_REWARDS = [100, 150, 200, 250, 300, 400, 600];
 // ברקים: עד 6, משחק מדורג אחד עולה שני ברקים,
 // ואחד חוזר כל חצי שעה. הכול מחושב מחותמות זמן; אין שעון רקע בשרת.
 // ברקים שנקנו יכולים להיות מעל התקרה; החזרה האוטומטית פועלת רק מתחתיה.
-const ENERGY_MAX = 6;
+const ENERGY_MAX = 10; // הטבת השקה: תקרה נדיבה
 const RANKED_ENERGY_COST = 2; // משחק מדורג עולה 2 ברקים (שלוש כניסות ממלא)
 const WELCOME_GEMS = 100;
 const DAILY_STREAK_LEN = 7;       // סרגל התקדמות לפרס הגדול
@@ -142,7 +142,7 @@ const STORE = {
   ticket_10:  { kind: 'tickets', amount: 10, cost: { coins: 540 } },
   ticket_50:  { kind: 'tickets', amount: 50, cost: { coins: 2400 } },
 };
-const ENERGY_REGEN_MS = 30 * 60 * 1000;
+const ENERGY_REGEN_MS = 15 * 60 * 1000; // הטבת השקה: טעינה מהירה
 
 /** מצב ברקים בנקודת זמן: {energy, energyAt, nextInMs}. שדה חסר = מלא. */
 function energyState(profile, now = Date.now()) {
@@ -494,6 +494,7 @@ function publicConfig() {
     store: Object.entries(STORE).map(([id, i]) => ({ id, kind: i.kind, amount: i.amount, cost: i.cost })),
     energyMax: ENERGY_MAX,
     energyRegenMs: ENERGY_REGEN_MS,
+    launchPerk: { energyMax: ENERGY_MAX, energyRegenMs: ENERGY_REGEN_MS, label: "הטבת השקה: ברקים נדיבים" },
     today: todayKey(),
     streakBonusPublished: false, // הבונוס והטבלה של אלופים הם עיצוב שלנו
     streakBonusTable: STREAK_BONUS_TABLE,

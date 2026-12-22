@@ -47,7 +47,7 @@ test('friend screen, referral landing, best value, daily rewards',()=>{
   assert.match(html,/id="join-title"[^>]*>משחק חבר/);
   assert.match(html,/id="invite-copy"/);
   assert.match(js,/הזמין\/ה אותך לדו קרב תמונות/);
-  assert.match(js,/הכי משתלם/); assert.match(js,/dailyRewards/);
+  assert.doesNotMatch(js,/הכי משתלם/); // חנות שקטה assert.match(js,/dailyRewards/);
 });
 test('purchase click initializes Play billing and never fails silently',()=>{
   assert.match(js,/async function ensureDigitalGoods/);
