@@ -11,7 +11,7 @@ test('loading skeleton first, no wrong auth-state flash',()=>{
   assert.match(html,/id="s-loading"/);
   assert.match(html,/class="spinner"/);
   assert.match(html,/id="s-welcome" hidden/);
-  assert.match(html,/הרשמה למשחק/);
+  assert.match(html,/מוכנים לשחק/);
   assert.match(html,/יצירת חשבון חדש/);
 });
 test('only one adjacent yellow primary in friend actions',()=>{
@@ -75,4 +75,13 @@ test('purchase failure re-enables pack buttons and shows exact reason',()=>{
 test('compact home: missions/referral collapsible, short copy',()=>{
   assert.match(html,/home-more/); assert.match(js,/ליגה ומשימות/);
   assert.match(css,/Compact home/); assert.match(css,/\.room-card \.art\{height:34px\}/);
+});
+
+test('invite code field accepts full 6-char room code',()=>{
+  assert.match(html,/id="f-code"[^>]*maxlength="6"/);
+  assert.match(read('server/room.js'),/CODE_LENGTH = 6/);
+});
+test('design round polish present',()=>{
+  assert.match(css,/Design round 2026-12-22/);
+  assert.match(css,/prefers-reduced-motion/);
 });

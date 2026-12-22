@@ -278,3 +278,21 @@ img,svg,video,canvas{max-width:100%}
 .streak{display:none}
 #daily-claim{margin:0 0 8px}
 @media (max-height:700px){#s-join .logo{font-size:1.3rem}.room-card .art{height:24px}}
+
+/* ===== Design round 2026-12-22: professional polish, less text, one-screen home ===== */
+:root{--radius:20px;--shadow:0 18px 40px rgba(0,0,0,.45)}
+body{background:radial-gradient(120% 90% at 50% -10%,#2b3560 0%,#141a30 45%,#0a0d16 100%) fixed}
+.card,.join-card{border-radius:var(--radius);box-shadow:var(--shadow);border:1px solid rgba(255,255,255,.10);background:linear-gradient(180deg,rgba(255,255,255,.06),rgba(255,255,255,.02))}
+.btn{border-radius:16px;letter-spacing:.01em;transition:transform .12s ease,filter .12s ease}
+.btn.primary{background:linear-gradient(180deg,#ffd23f,#ff9f1a);color:#3a2300;box-shadow:0 6px 0 #b96a00,0 14px 28px rgba(255,159,26,.25)}
+.btn.primary:hover{filter:brightness(1.05)}
+.btn.secondary{background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.16)}
+.room-card{border-radius:18px;overflow:hidden;border:1px solid rgba(255,255,255,.12);transition:transform .12s ease,border-color .12s ease}
+.room-card:hover{transform:translateY(-2px)}
+.room-card.selected,.room-card[aria-pressed="true"]{border-color:#ffd23f;box-shadow:0 0 0 2px rgba(255,210,63,.55)}
+.bottom-nav{backdrop-filter:blur(14px);background:rgba(13,17,32,.82);border-top:1px solid rgba(255,255,255,.10)}
+.bottom-nav button.on{color:#ffd23f}
+.topbar{backdrop-filter:blur(12px);background:rgba(13,17,32,.55);border-radius:18px;border:1px solid rgba(255,255,255,.08)}
+.item img{object-fit:cover}
+input,select{border-radius:14px}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}

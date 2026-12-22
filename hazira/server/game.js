@@ -1083,7 +1083,7 @@ class Game {
         live: duel.live,
         lastTurn: duel.lastTurn,
         transcript: duel.transcripts[duel.activeId] || '',
-        item: duel.item ? { image: duel.item.image, imageFallback: duel.item.imageFallback || null, text: duel.item.text || null, credit: duel.item.credit || null, source: duel.item.source || null } : null,
+        item: duel.item ? { image: duel.item.image, imageFallback: duel.item.imageFallback || null, text: duel.item.text || null, credit: duel.item.credit || null, source: null } : null,
         score: {
           [duel.challengerId]: duel.perPlayer[duel.challengerId].correct,
           [duel.defenderId]: duel.perPlayer[duel.defenderId].correct,

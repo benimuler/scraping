@@ -490,13 +490,13 @@ app.get('/api/me/history', withUser(async (req, res, user) => {
   res.json({ duels: await accounts.history(user.id, Number(req.query.limit) || 30) });
 }));
 
-app.get('/api/events/:id/board', guarded(async (req, res) => {
+app.get('/api/events/:id/board', codeLimiter, guarded(async (req, res) => {
   const w = economy.eventWindow(req.params.id);
   if (!w) return res.status(404).json({ error: 'אירוע לא מוכר' });
   res.json({ cycleId: w.cycleId, active: w.active, players: db.enabled() ? await accounts.eventBoard(w.cycleId) : [] });
 }));
 
-app.get('/api/leaderboard', guarded(async (req, res) => {
+app.get('/api/leaderboard', codeLimiter, guarded(async (req, res) => {
   const by = req.query.by === 'xp' ? 'xp' : 'trophies';
   res.json({ by, players: await accounts.leaderboard(Number(req.query.limit) || 25, by) });
 }));
@@ -755,8 +755,8 @@ const ACTIONS = {
   resume: (room, ws, msg) => room.game.requestReady(ws.playerId, 'resume', msg.epoch),
   surrender: (room, ws) => room.game.surrender(ws.playerId),
   leave: (room, ws) => room.game.leave(ws.playerId),
-  answer: (room, ws, msg) => room.game.submitText(ws.playerId, msg.text || ''),
-  speech: (room, ws, msg) => room.game.speech(ws.playerId, msg.transcript || '', !!msg.isFinal, false,
+  answer: (room, ws, msg) => room.game.submitText(ws.playerId, String(msg.text || '').slice(0, 300)),
+  speech: (room, ws, msg) => room.game.speech(ws.playerId, String(msg.transcript || '').slice(0, 300), !!msg.isFinal, false,
     Array.isArray(msg.alternatives) ? msg.alternatives.slice(0, 4).map((a) => String(a).slice(0, 300)) : []),
 };
 const PLAYER_ONLY = new Set(['resume', 'challenge', 'pass', 'decide', 'answer', 'speech', 'rematch', 'newmatch', 'surrender', 'leave']);
@@ -789,7 +789,9 @@ wss.on('connection', (ws) => {
       if (ws.room || ws.joinPending) return;
       ws.joinPending = true;
       handleHello(ws, msg).catch((err) => {
+        ws.helloFails = (ws.helloFails || 0) + 1;
         send(ws, { t: 'error', message: err.message || 'הצטרפות נכשלה', fatal: true });
+        if (ws.helloFails >= 5) ws.close(1008, 'too many failed joins');
       }).finally(() => { ws.joinPending = false; });
       return;
     }
@@ -797,7 +799,7 @@ wss.on('connection', (ws) => {
     const room = ws.room;
     if (!room) return send(ws, { t: 'error', message: 'לא מחוברים לחדר' });
 
-    const action = ACTIONS[msg.t];
+    const action = Object.hasOwn(ACTIONS, msg.t) ? ACTIONS[msg.t] : null;
     if (!action) return send(ws, { t: 'error', message: `פעולה לא מוכרת: ${msg.t}` });
     if (PLAYER_ONLY.has(msg.t) && !ws.playerId) {
       return send(ws, { t: 'error', message: 'רק מתמודד יכול לבצע את הפעולה הזו' });

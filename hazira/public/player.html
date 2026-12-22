@@ -44,7 +44,7 @@
     <div class="logo">דו קרב <span>תמונות</span></div>
     <div class="welcome-art" aria-hidden="true"><span class="wa-card wa-a">🏆</span><span class="wa-vs">נגד</span><span class="wa-card wa-b">⚡</span></div>
     <p class="welcome-tag">מי מזהה את התמונה ראשון?</p>
-    <h1 class="welcome-title">הרשמה למשחק</h1>
+    <h1 class="welcome-title">מוכנים לשחק?</h1>
     <p class="muted welcome-note" id="welcome-note">ההתקדמות נשמרת בחשבון.</p>
     <div class="decide-buttons action-stack">
       <button class="btn primary lg block" id="go-register">יצירת חשבון חדש</button>
@@ -103,7 +103,7 @@
       <div class="field" id="code-field">
         <label for="f-code">קוד המשחק</label>
         <input id="f-code" name="code" inputmode="latin" autocapitalize="characters"
-               autocomplete="off" maxlength="4" placeholder="ABCD" required>
+               autocomplete="off" maxlength="6" placeholder="ABCDEF" required>
       </div>
       <div class="field" id="name-field">
         <label for="f-name">השם שלך</label>
@@ -161,7 +161,7 @@
   <section class="screen center" id="s-quickwait" hidden>
     <div class="status-dot"></div>
     <h1>מחפשים יריב אקראי…</h1>
-    <p class="muted" id="quickwait-note">ברגע ששחקן נוסף ייכנס לאותו חדר, תשובצו יחד.</p>
+    <p class="muted" id="quickwait-note">מחכים ליריב באותו חדר.</p>
     <div class="queue-stats"><span>⏱ <b id="queue-timer">0:00</b></span><span>👥 ממתינים בחדר: <b id="queue-count">1</b></span></div>
     <p class="muted hint" id="queue-hint"></p>
     <button class="btn ghost lg" id="quick-cancel">ביטול החיפוש</button>
@@ -180,7 +180,7 @@
   <section class="screen" id="s-pick" hidden>
     <div class="phase-label">הבחירה אצלך</div>
     <h2>את מי אתה תוקף?</h2>
-    <p class="muted">הדו־קרב יתנהל <b>בקטגוריה של היריב</b>. נבחרו רק מי שגובל בטריטוריה שלך.</p>
+    <p class="muted">הקטגוריה של היריב.</p>
     <div class="opt-list" id="pick-list"></div>
     <div class="muted center" id="pick-timer"></div>
   </section>

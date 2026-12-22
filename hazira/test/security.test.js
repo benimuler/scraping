@@ -151,3 +151,14 @@ test('יתרות לא מתהפכות מעל תקרת בטיחות', () => {
   const p = economy.withEconomy({ coins: 5e9, gems: 5e9, trophyPoints: 5e9 });
   assert.ok(p.coins <= 1e9 && p.gems <= 1e9 && p.trophyPoints <= 1e9);
 });
+
+test('round 2026-12-22 hardening: truncation, hasOwn actions, hello fail cap, no source leak', () => {
+  const fs = require('node:fs'); const path = require('node:path');
+  const idx = fs.readFileSync(path.join(__dirname, '..', 'server/index.js'), 'utf8');
+  const game = fs.readFileSync(path.join(__dirname, '..', 'server/game.js'), 'utf8');
+  assert.match(idx, /Object\.hasOwn\(ACTIONS, msg\.t\)/);
+  assert.match(idx, /helloFails >= 5/);
+  assert.match(idx, /String\(msg\.transcript \|\| ''\)\.slice\(0, 300\)/);
+  assert.match(idx, /app\.get\('\/api\/leaderboard', codeLimiter/);
+  assert.doesNotMatch(game, /source: duel\.item\.source/);
+});
