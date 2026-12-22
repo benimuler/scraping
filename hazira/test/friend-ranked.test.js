@@ -96,7 +96,7 @@ T('משחק חבר: קוד הזמנה, דמי כניסה וברקים נגבים
   assert.equal((await profileOf(a)).coins, 450); // 500 - 50 כניסה
   assert.equal((await profileOf(b)).coins, 450);
   assert.equal((await profileOf(a)).energy, 8); // 10 - 2 ברקים
-  assert.equal((await profileOf(b)).energy, 4);
+  assert.equal((await profileOf(b)).energy, 8); // 10 - 2 ברקים
 
   ca.send({ t: 'leave' });
   await cb.until((c) => c.state?.phase === 'finished' && c.state?.settlement?.settled);

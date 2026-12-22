@@ -21,6 +21,7 @@ const referrals = require('./referrals');
 const antifarm = require('./antifarm');
 const rtdn = require('./rtdn');
 const features = require('./features');
+const metrics = require('./metrics');
 const { verifyGoogleIdToken } = require('./google-auth');
 const { createLimiter, ipOf, ipAndId } = require('./rate-limit');
 
@@ -157,6 +158,16 @@ function lanAddress() {
 // שרתים מתארחים בודקים נתיב כזה כדי לדעת שהשירות עלה
 app.get('/healthz', (_req, res) =>
   res.json({ ok: true, rooms: rooms.rooms.size, accounts: db.enabled() }));
+
+// מטריקות פרטיות לבעל המשחק: מצטבר בלבד, מוגן ADMIN_TOKEN, כבוי בלי טוקן.
+const adminLimiter = createLimiter({ limit: 30, windowMs: 15 * 60 * 1000, keyOf: ipOf });
+app.get('/api/admin/metrics', adminLimiter, async (req, res) => {
+  if (!process.env.ADMIN_TOKEN) return res.status(404).json({ error: 'not found' });
+  if (!metrics.tokenOk(bearer(req))) return res.status(401).json({ error: 'unauthorized' });
+  if (!db.enabled()) return res.status(503).json({ error: 'db unavailable' });
+  try { res.set('Cache-Control', 'no-store'); return res.json(await metrics.collect()); }
+  catch (err) { return sendError(res, err); }
+});
 
 // ---------------------------------------------------------- חשבונות ו-API
 

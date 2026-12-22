@@ -137,7 +137,9 @@ T('המנצח מקבל בונוס רצף בניצחון שני ברצף', async 
   const pa = await profileOf(a);
   assert.equal(pa.rankedWinStreak, 2);
   assert.equal(pa.trophyPoints, 30 + 35); // 30 ועוד 30 + 5 בונוס
-  assert.equal(pa.coins, 500 - 50 + 100 - 50 + 100);
+  // +100 אם הקטגוריה האקראית הייתה קטגוריית היום (בונוס יומי חד־פעמי)
+  const catBonus = pa.categoryBonusDay === require('../server/features').dayKey() ? 100 : 0;
+  assert.equal(pa.coins, 500 - 50 + 100 - 50 + 100 + catBonus);
 });
 
 T('פרס יומי: פעם אחת ביום, גם בבקשות מקבילות, ושוב למחרת', async () => {
@@ -235,14 +237,14 @@ T('רכישה מאומתת מזכה פעם אחת, גם במקביל, וצורכ
   }
 });
 
-T('ברקים: מדורג עולה שני ברקים, אפס חוסם, אחד חוזר אחרי חצי שעה; ידידות חופשי', async () => {
+T('ברקים: מדורג עולה שני ברקים, אפס חוסם, אחד חוזר אחרי רבע שעה; ידידות חופשי', async () => {
   const a = await newUser('ברק1'); const b = await newUser('ברק2');
   let me = await get('/api/me', a.token);
   assert.equal(me.profile.energy, 10);
   const code = await match(a, b);
   const [ca, cb] = await startBoth(code, a, b);
-  assert.equal((await profileOf(a)).energy, 4);
-  assert.equal((await profileOf(b)).energy, 4);
+  assert.equal((await profileOf(a)).energy, 8); // 10 - 2 ברקים
+  assert.equal((await profileOf(b)).energy, 8);
   ca.sock.close(); cb.sock.close();
   // אפס ברקים: מדורג נחסם, ואין יותר משחק חינם בלי חדר
   await accounts.saveProfile(a.id, { ...(await profileOf(a)), energy: 0, energyAt: Date.now() });
@@ -297,7 +299,7 @@ T('חנות: קנייה אטומית גם במקביל, חוסר יתרה נדח
   // אנרגיה בקריסטלים מעל התקרה
   await accounts.saveProfile(a.id, { ...(await profileOf(a)), gems: 400 });
   const e = await post('/api/me/store/buy', { itemId: 'energy_26' }, a.token);
-  assert.equal(e.body.profile.energy, 32);
+  assert.equal(e.body.profile.energy, 36); // 10 + 26 מעל התקרה
 });
 
 T('פרס יומי: רצף, וקריסטלים ביום השביעי', async () => {
@@ -388,7 +390,7 @@ T('QA: אירוע עם כרטיס: נגבים כרטיס ושני ברקים, ו
   const code = await match(a, b, 'sprint');
   const [ca, cb] = await startBoth(code, a, b);
   const pa = await profileOf(a);
-  assert.equal(pa.tickets, 0); assert.equal(pa.energy, 4); assert.equal(pa.coins, 440);
+  assert.equal(pa.tickets, 0); assert.equal(pa.energy, 8); assert.equal(pa.coins, 440); // 10 - 2 ברקים
   ca.send({ t: 'leave' });
   await cb.until((st) => st.phase === 'finished' && st.settlement?.settled);
   const pb = await profileOf(b);
