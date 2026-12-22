@@ -85,3 +85,9 @@ test('design round polish present',()=>{
   assert.match(css,/Design round 2026-12-22/);
   assert.match(css,/prefers-reduced-motion/);
 });
+test('bottom nav highlights the pressed tab, not always game',()=>{
+  assert.match(js,/function setActiveNav/);
+  assert.match(js,/NAV_FOR_OVERLAY = \{ store: 'nav-store', board: 'nav-board', history: 'nav-history', trophies: 'nav-profile' \}/);
+  assert.match(js,/function showOverlay\(name\) \{\s+setActiveNav/);
+  assert.match(js,/function closeOverlay[\s\S]*?setActiveNav\('nav-home'\)/);
+});

@@ -1002,7 +1002,16 @@ let openOverlay = null;
  * פתיחת שכבה דוחפת מצב להיסטוריה, כך שכפתור החזרה של הטלפון סוגר אותה
  * במקום לזרוק את השחקן מהמשחק — וזה הריפלקס הטבעי בטלפון.
  */
+const NAV_FOR_OVERLAY = { store: 'nav-store', board: 'nav-board', history: 'nav-history', trophies: 'nav-profile' };
+function setActiveNav(id) {
+  for (const b of document.querySelectorAll('#bottom-nav button')) {
+    const on = b.id === id;
+    b.classList.toggle('on', on);
+    if (on) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
+  }
+}
 function showOverlay(name) {
+  setActiveNav(NAV_FOR_OVERLAY[name] || 'nav-home');
   if (openOverlay === name) return;
   openOverlay = name;
   document.body.classList.add('overlay-open');
@@ -1011,6 +1020,7 @@ function showOverlay(name) {
 }
 
 function closeOverlay({ fromHistory = false } = {}) {
+  setActiveNav('nav-home');
   if (!openOverlay) return;
   openOverlay = null;
   document.body.classList.remove('overlay-open');
