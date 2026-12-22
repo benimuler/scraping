@@ -573,6 +573,18 @@ app.delete('/api/quickmatch/:ticket', roomLimiter, async (req, res) => {
   } catch (err) { return sendError(res, err); }
 });
 
+// משחק אימון מול בוט: מסומן בבירור, לא מדורג, בלי גביעים/מטבעות/ברקים.
+app.post('/api/botmatch', roomLimiter, async (req, res) => {
+  try {
+    const user = await requireRegistered(req, res);
+    if (!user) return;
+    const room = rooms.create({ mode: 'duel', quick: false, friend: false, bot: true, ranked: null, randomCategories: true });
+    room.hostUserId = user.id;
+    room.game.addPlayer({ name: '🤖 בוט אימון', categoryId: null, bot: true });
+    return res.json({ code: room.code, bot: true, ranked: null });
+  } catch (err) { return sendError(res, err); }
+});
+
 const LOCAL_HOST = /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i;
 
 /**

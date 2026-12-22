@@ -67,6 +67,9 @@ class Game {
     this.ranked = config.ranked || null;
     // משחק חבר מדורג: סליקה כמו מדורג, אבל הקטגוריה בבחירת השחקנים.
     this.friend = !!config.friend;
+    this.bot = !!config.bot; // משחק אימון מול בוט: בלי דירוג ובלי משאבים
+    this.botId = null;
+    this._botTimer = null;
     this._randomCategories = config.randomCategories; // undefined = נגזר מ-ranked
     this.settlement = null; // נתוני הסליקה, ממולאים על ידי השרת אחרי match_end
     this.hooks = config.hooks || {};
@@ -99,7 +102,7 @@ class Game {
 
   // ---------------------------------------------------------------- שחקנים
 
-  addPlayer({ name, categoryId, userId = null }) {
+  addPlayer({ name, categoryId, userId = null, bot = false }) {
     if (this.phase !== PHASES.LOBBY) throw new Error('המשחק כבר התחיל');
     const capacity = this.mode === 'duel' ? 2 : this.config.maxGrid ** 2;
     if (this.players.size >= capacity) {
@@ -127,6 +130,7 @@ class Game {
 
     this.players.set(id, {
       id,
+      bot: !!bot,
       userId, // חשבון רשום — בסיס הסליקה הכלכלית. null אצל אורחים.
       name: String(name || 'מתמודד').slice(0, 24).trim() || 'מתמודד',
       categoryId: category,
@@ -136,6 +140,7 @@ class Game {
       tiles: new Set(),
       stats: this._emptyStats(),
     });
+    if (bot) this.botId = id;
     this._publish();
     return id;
   }
@@ -320,6 +325,7 @@ class Game {
     }
     if (action === 'newmatch' && categoryId && !this.randomCategories) this._chooseNextCategory(playerId, categoryId);
     this.readyIds.add(playerId);
+    if (this.botId && playerId !== this.botId) this.readyIds.add(this.botId);
     if (this.readyIds.size < 2) {
       if (action === 'resume' || action === 'rematch') this._armReadyTimer();
       return this._publish();
@@ -563,6 +569,18 @@ class Game {
     duel.itemShownAt = Date.now();
     duel.live = { verdict: 'none', heard: null, score: 0 };
     duel.transcripts[duel.activeId] = '';
+    this._scheduleBot();
+  }
+  _scheduleBot() {
+    if (!this.botId || this.phase !== PHASES.DUEL || !this.duel || this.duel.activeId !== this.botId) return;
+    clearTimeout(this._botTimer);
+    const item = this.duel.item;
+    const delay = 2500 + this.rand() * 2500;
+    this._botTimer = setTimeout(() => {
+      if (this.phase !== PHASES.DUEL || !this.duel || this.duel.activeId !== this.botId || this.duel.item !== item) return;
+      try { if (this.rand() < 0.65) this.submitText(this.botId, item.answer); else this.pass(this.botId); } catch {}
+    }, delay);
+    if (this._botTimer.unref) this._botTimer.unref();
   }
 
   // ------------------------------------------------------- האזנה חיה והכרעה
@@ -977,6 +995,7 @@ class Game {
       const answers = p.stats.correct || 1;
       return {
         name: p.name,
+        bot: !!p.bot,
         categoryId: p.categoryId,
         category: this.content.category(p.categoryId)?.name || p.categoryId,
         alive: p.alive,
@@ -1030,6 +1049,7 @@ class Game {
       pendingCategory: this.pendingCategory,
       randomCategories: !!this.randomCategories,
       friend: !!this.friend,
+      bot: !!this.bot,
       readiness: {
         epoch: this.readinessEpoch,
         playerIds: [...this.readyIds],
@@ -1051,6 +1071,7 @@ class Game {
       players: [...this.players.values()].map((p) => ({
         id: p.id,
         name: p.name,
+        bot: !!p.bot,
         alive: p.alive,
         connected: p.connected,
         tiles: p.tiles.size,

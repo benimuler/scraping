@@ -671,6 +671,16 @@ async function cancelQuickMatch(notify = true) {
 }
 
 $('quick-cancel').addEventListener('click', () => cancelQuickMatch());
+$('bot-play')?.addEventListener('click', async () => {
+  if (!account) return showWelcomeError();
+  try {
+    const token = auth.getToken();
+    const res = await fetch('/api/botmatch', { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` }, body: '{}' });
+    const out = await res.json();
+    if (!res.ok) throw new Error(out.error || 'לא הצלחתי לפתוח משחק בוט');
+    join({ code: out.code, name: account.displayName, categoryId: null, playerId: null });
+  } catch (err) { showJoinError(err.message); }
+});
 
 // ------------------------------------------------------------ חשבון
 
