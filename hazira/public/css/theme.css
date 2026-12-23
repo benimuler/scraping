@@ -296,3 +296,35 @@ body{background:radial-gradient(120% 90% at 50% -10%,#2b3560 0%,#141a30 45%,#0a0
 .item img{object-fit:cover}
 input,select{border-radius:14px}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+
+/* ===== Homepage buttons spacing/design fix 2026-12-23 =====
+   Buttons were stacked with margin-only spacing, the referral summary was
+   shorter/flatter than the buttons above it, and wallet chips touched. */
+#s-join .join-card{display:grid;gap:12px;padding:16px}
+#s-join .join-card>.field{margin:0}
+#s-join .join-card>.btn,
+#friend-link,#friend-create,#join-submit{margin:0}
+#s-join .join-card>.btn{min-height:58px;border-radius:18px;font-size:1.05rem;padding:14px 18px}
+#bot-play,#friend-link{background:linear-gradient(180deg,rgba(255,255,255,.13),rgba(255,255,255,.05));border:1px solid rgba(255,255,255,.22);box-shadow:0 4px 0 rgba(0,0,0,.35),inset 0 1px 0 rgba(255,255,255,.16)}
+#bot-play:hover,#friend-link:hover{background:linear-gradient(180deg,rgba(255,255,255,.18),rgba(255,255,255,.08))}
+/* Referral disclosure reads as the same kind of button, same height */
+#s-join .home-more{padding:0;border:1px solid rgba(255,255,255,.22);border-radius:18px;background:linear-gradient(180deg,rgba(255,255,255,.13),rgba(255,255,255,.05));box-shadow:0 4px 0 rgba(0,0,0,.35),inset 0 1px 0 rgba(255,255,255,.16);overflow:hidden}
+#s-join .home-more>summary{position:relative;display:flex;align-items:center;justify-content:center;gap:8px;min-height:58px;padding:14px 44px;font-size:1.05rem;font-weight:800;line-height:1.25;text-align:center}
+#s-join .home-more>summary::after{content:"⌄";position:absolute;inset-inline-end:16px;top:50%;transform:translateY(-50%);font-size:1.2rem;color:var(--muted);transition:transform .15s ease}
+#s-join .home-more[open]>summary::after{transform:translateY(-50%) rotate(180deg)}
+#s-join .home-more #referral-box{margin:0 12px 12px}
+#s-join .home-more .features-card{margin:0 12px 12px}
+/* Room cards and their prize/entry pills get breathing room */
+#s-join .room-cards{gap:12px}
+#s-join .room-card .pr{gap:10px}
+#s-join .room-card .pr>div{min-height:46px;border-radius:14px}
+/* Wallet chips: clear gaps and separation instead of one stuck strip */
+.topbar{gap:10px}
+.wallet{gap:8px}
+.chip.econ{padding:6px 11px;border-radius:14px;background:rgba(255,255,255,.10);border:1px solid rgba(255,255,255,.20)}
+@media(max-width:400px){.wallet{gap:6px}.chip.econ{padding:5px 8px}}
+/* Sound pill + privacy link: aligned, clear of the bottom nav */
+.sound-toggle{min-height:44px;border-radius:999px}
+.home-legal{margin:2px 0 0;padding-left:150px;text-align:center}
+.home-legal a{display:inline-flex;align-items:center;min-height:44px;padding:6px 14px;color:var(--muted);font-weight:700}
+@media(max-width:400px){.home-legal{padding-left:132px}}

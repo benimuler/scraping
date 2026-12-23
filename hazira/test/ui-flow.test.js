@@ -18,7 +18,7 @@ test('only one adjacent yellow primary in friend actions',()=>{
   const friend=html.slice(html.indexOf('id="friend-create"')-80,html.indexOf('id="referral-box"'));
   assert.equal((friend.match(/btn primary/g)||[]).length,1);
   assert.match(friend,/btn secondary[^>]*id="join-submit"/);
-  assert.match(css,/\.join-card > \.btn \{ margin-top:14px/);
+  assert.match(css,/#s-join \.join-card\{display:grid;gap:12px/);
   assert.match(css,/\.btn\.secondary/);
 });
 test('unregistered users cannot reach game or invite actions',()=>{
@@ -90,4 +90,17 @@ test('bottom nav highlights the pressed tab, not always game',()=>{
   assert.match(js,/NAV_FOR_OVERLAY = \{ store: 'nav-store', board: 'nav-board', history: 'nav-history', trophies: 'nav-profile' \}/);
   assert.match(js,/function showOverlay\(name\) \{\s+setActiveNav/);
   assert.match(js,/function closeOverlay[\s\S]*?setActiveNav\('nav-home'\)/);
+});
+test('homepage buttons spaced, referral summary matches button height',()=>{
+  assert.match(css,/Homepage buttons spacing\/design fix/);
+  assert.match(css,/#s-join \.join-card>\.btn\{min-height:58px/);
+  assert.match(css,/#s-join \.home-more>summary\{[^}]*min-height:58px/);
+  assert.match(css,/\.wallet\{gap:8px\}/);
+  assert.match(html,/class="muted home-legal"/);
+});
+test('Hebrew grammar: second person surrender, no הכנע סיבוב',()=>{
+  assert.match(js,/turn\.playerId === me\.id \? 'ויתרת'/);
+  assert.doesNotMatch(html,/הכנע סיבוב/);
+  assert.match(html,/ויתור על הסיבוב/);
+  assert.doesNotMatch(js,/להכניע את הסיבוב|לזכות אותה/);
 });

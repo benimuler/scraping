@@ -272,7 +272,7 @@ const purchases = createPurchaseRecovery({
     return { ok: res.ok, status: res.status, body: await res.json() };
   },
   onError({ status, reason }) {
-    const texts = { pending:'התשלום ב־Google Play עדיין ממתין לאישור, הקריסטלים יתווספו אחרי האישור', canceled:'הרכישה בוטלה ב־Google Play', 'invalid-token':'Google Play לא אישרה את הרכישה הזו', 'already-consumed':'הרכישה כבר נוצלה', refunded:'הרכישה הוחזרה ולא ניתן לזכות אותה', 'play-error':'שרת Google Play לא ענה, ננסה שוב אוטומטית' };
+    const texts = { pending:'התשלום ב־Google Play עדיין ממתין לאישור, הקריסטלים יתווספו אחרי האישור', canceled:'הרכישה בוטלה ב־Google Play', 'invalid-token':'Google Play לא אישרה את הרכישה הזו', 'already-consumed':'הרכישה כבר נוצלה', refunded:'הרכישה הוחזרה ולא ניתן לקבל עליה זיכוי', 'play-error':'שרת Google Play לא ענה, ננסה שוב אוטומטית' };
     showPurchaseNote(texts[reason] || (status===409 ? 'הרכישה שייכת לחשבון משחק אחר' : `לא ניתן לאמת את הרכישה כרגע (שרת ${status}). אפשר לנסות שוב.`));
   },
   onResult(out) {
@@ -869,7 +869,7 @@ async function loadFeatures() {
     }));
     if (!f.tutorialDone && !localStorage.getItem('hazira:tutorial')) {
       localStorage.setItem('hazira:tutorial', '1');
-      toast('אמרו מה רואים בתמונה. ראשון ל־2 ניצחונות מנצח!', 6000);
+      toast('אמרו מה רואים בתמונה. הראשון שמגיע ל־2 ניצחונות מנצח!', 6000);
       fetch('/api/me/tutorial-done', { method: 'POST', headers: { authorization: `Bearer ${auth.getToken()}` } }).catch(() => {});
     }
   } catch {}
@@ -1620,7 +1620,7 @@ $('btn-pass').addEventListener('click', () => net.send({ t: 'pass' }));
 
 // הכנעת סיבוב: מפסידים רק את הסיבוב הנוכחי, המשחק (הטובים משלושה) נמשך
 $('btn-surrender').addEventListener('click', () => {
-  if (confirm('להכניע את הסיבוב הזה? הנקודה של הסיבוב הולכת ליריב, והמשחק נמשך.')) {
+  if (confirm('לוותר על הסיבוב הזה? הנקודה של הסיבוב הולכת ליריב, והמשחק נמשך.')) {
     net.send({ t: 'surrender' });
   }
 });
@@ -1664,7 +1664,7 @@ function renderLastTurn(turn) {
     }
     parts.push(`<div class="lt-note">${(turn.ms / 1000).toFixed(1)} שניות</div>`);
   } else {
-    parts.push(`<div class="lt-said">${esc(who)} ויתר${said ? ` · נשמע: “${esc(said)}”` : ''}</div>`);
+    parts.push(`<div class="lt-said">${turn.playerId === me.id ? 'ויתרת' : `${esc(who)} ויתר`}${said ? ` · נשמע: “${esc(said)}”` : ''}</div>`);
   }
   box.innerHTML = parts.join('');
 }
@@ -1720,7 +1720,7 @@ function renderOver() {
       $('over-sub').textContent = `ניצחון טכני · ${loserName} ${techText[result.technical] || 'עזב'}`;
     } else
     $('over-sub').innerHTML = result
-      ? `${esc(result.categoryName)}${result.decider ? ' (מכריע אקראי)' : ''} · ${result.surrenderedBy ? 'הכרעה בהכנעה' : `השעון של ${esc(playerById(result.loserId)?.name || '')} נגמר`}`
+      ? `${esc(result.categoryName)}${result.decider ? ' (מכריע אקראי)' : ''} · ${result.surrenderedBy ? 'הכרעה בוויתור' : `השעון של ${esc(playerById(result.loserId)?.name || '')} נגמר`}`
         + (result.missedAnswer && !result.surrenderedBy ? `<br><span class="missed">התשובה הייתה: ${esc(result.missedAnswer)}</span>` : '')
       : '';
     renderSeries();
