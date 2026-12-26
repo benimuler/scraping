@@ -588,6 +588,7 @@ function join({ code, name, categoryId, playerId }) {
 
 let quickTicket = null;
 let quickTimer = null;
+let quickBotTimer = null; // תשאול מדויק ברגע המעבר לבוט
 let quickJoin = null;
 let queueStartedAt = 0;
 let queueTick = null;
@@ -599,8 +600,8 @@ function renderQueue(out = {}) {
   if (out.waiting) $('queue-count').textContent = String(out.waiting);
   if (out.opponentCancelled) queueNotice = out.message || 'היריב ביטל את המשחק — מחפשים יריב חדש';
   $('queue-hint').textContent = queueNotice || (secs >= 20
-    ? 'עדיין אין יריב בחדר הזה. אפשר להמתין, לבטל, או להזמין חבר עם קוד.'
-    : 'המשחק יתחיל כששחקן נוסף ייכנס לאותו חדר ושניכם תאשרו מוכנות.');
+    ? 'עדיין מחפשים. אפשר להמתין או לבטל.'
+    : 'אין יריב תוך 10 שניות? עוברים לבוט · בלי גביעים.');
   if (out.sameAccount && out.message) $('queue-hint').textContent = out.message;
 }
 
@@ -627,7 +628,9 @@ async function startQuickMatch(name, categoryId) {
     show('quickwait');
     renderQueue(out);
     clearInterval(queueTick); queueTick = setInterval(() => renderQueue(), 1000);
-    quickTimer = setInterval(pollQuickMatch, 1500);
+    clearInterval(quickTimer); quickTimer = setInterval(pollQuickMatch, 1500);
+    clearTimeout(quickBotTimer);
+    if (out.botInMs != null) quickBotTimer = setTimeout(pollQuickMatch, out.botInMs + 50);
   } catch (err) {
     showJoinError(err.message);
   }
@@ -646,9 +649,11 @@ async function pollQuickMatch() {
     if (generation !== quickGeneration || ticket !== quickTicket) return;
     renderQueue(out);
     if (out.status === 'matched') {
-      clearInterval(quickTimer); clearInterval(queueTick); queueTick = null;
+      quickGeneration++; // תשאול מקביל שחוזר עכשיו לא יצטרף פעם שנייה
+      clearInterval(quickTimer); clearTimeout(quickBotTimer); clearInterval(queueTick); queueTick = null;
       quickTimer = null;
       queueNotice = null;
+      if (out.bot) toast('לא נמצא יריב — עוברים לבוט · בלי גביעים');
       const { name, categoryId } = quickJoin;
       join({ code: out.code, name, categoryId, playerId: null });
     }
@@ -659,7 +664,7 @@ async function cancelQuickMatch(notify = true) {
   // ביטול גם אחרי שיבוץ: השרת מחזיר את היריב לתור וסוגר את החדר,
   // והדור החדש פוסל תשובת poll מאוחרת שלא תחבר אותנו בכל זאת.
   quickGeneration++;
-  clearInterval(quickTimer); clearInterval(queueTick); queueTick = null;
+  clearInterval(quickTimer); clearTimeout(quickBotTimer); clearInterval(queueTick); queueTick = null;
   quickTimer = null;
   queueNotice = null;
   const ticket = quickTicket;
@@ -669,6 +674,19 @@ async function cancelQuickMatch(notify = true) {
   }
   show('join');
 }
+
+async function canResume(code) {
+  try {
+    const res = await fetch(`/api/rooms/${encodeURIComponent(code)}`, { headers: { authorization: `Bearer ${auth.getToken()}` } });
+    return res.ok && !!(await res.json()).resumable;
+  } catch { return false; }
+}
+
+// סגירה או רענון באמצע חיפוש: יוצאים מהתור מיד, כדי שאף אחד לא ישובץ מולנו
+window.addEventListener('pagehide', () => {
+  if (!quickTicket || !quickTimer) return;
+  fetch(`/api/quickmatch/${quickTicket}`, { method: 'DELETE', keepalive: true, headers: { authorization: `Bearer ${auth.getToken()}` } }).catch(() => {});
+});
 
 $('quick-cancel').addEventListener('click', () => cancelQuickMatch());
 $('bot-play')?.addEventListener('click', async () => {
@@ -704,6 +722,11 @@ async function bootstrap() {
   // חיבור חוזר אוטומטי לחדר השמור — רק כשאין בכתובת כוונה אחרת.
   // קישור הזמנה לחדר אחר או כניסה למשחק מהיר גוברים על החדר השמור,
   // אחרת מי שנשאר בחדר מת נתקע בו בכל כניסה.
+  // יוצא מן הכלל: משחק שעוד רץ. רענון או חזרה אחורה לא אמורים להפוך
+  // להפסד טכני, אז חוזרים אליו גם מהבית.
+  if (account && quickMode && stored.code && stored.playerId && await canResume(stored.code)) {
+    return join({ code: stored.code, name: stored.name || account.displayName, playerId: stored.playerId });
+  }
   const explicitTarget = quickMode || (urlCode && urlCode !== stored.code);
   if (account && stored.code && stored.playerId && stored.name && !explicitTarget) {
     return join({ code: stored.code, name: stored.name, playerId: stored.playerId });
@@ -995,6 +1018,9 @@ function routeDuel() {
 function show(name) {
   if (!account && !['welcome','auth','loading'].includes(name)) name = 'welcome';
   for (const [key, el] of Object.entries(screens)) el.hidden = key !== name;
+  // בדו־קרב כפתור הצלילים יושב בשורת המיקרופון ולא צף מעל "שלח" ו"דלג"
+  const soundHome = name === 'duel' ? document.querySelector('.listen-head') : document.body;
+  if (soundButton && soundButton.parentElement !== soundHome) soundHome.append(soundButton);
   // יוצאים ממסך הדו־קרב (סיבוב הסתיים, המתנה): המיקרופון נעצר אבל הבחירה
   // נשמרת, והוא נדלק שוב לבד כשמגיע התור שלי: בלי לבקש הפעלה בכל פעם
   if (name !== 'duel') { setMic(false, { keepWanted: true }); lastActiveId = null; }
@@ -1328,6 +1354,7 @@ const playerById = (id) => state.players.find((p) => p.id === id) || null;
 
 // ------------------------------------------------------------------ לובי
 
+const BOT_LABEL = '🤖 בוט · בלי גביעים';
 function renderWait() {
   show('wait');
   $('wait-name').textContent = me.name;
@@ -1348,11 +1375,14 @@ function renderWait() {
   $('wait-start').hidden = !(duelMode && ready);
   $('wait-start').disabled = !!mineReady;
   $('wait-start').textContent = mineReady ? 'אישרת מוכנות — ממתינים ליריב' : paused ? 'חזרתי — מוכן להמשיך' : 'אני מוכן — מתחילים כששנינו מאשרים';
+  if (state.bot && !mineReady) $('wait-start').textContent = paused ? 'חזרתי — ממשיכים' : 'מתחילים';
   if (duelMode && !ready && !paused && !quickRoom) renderInvite();
 
   $('wait-note').textContent = duelMode
     ? (ready ? `${paused ? 'המשחק נעצר. ' : ''}מול ${opponent()?.name} · ${opponentCategory()} · נדרש אישור משניכם` : quickRoom ? 'היריב האקראי עוד לא התחבר — אפשר להמתין או לצאת ולחפש שוב' : 'היריב לא מחובר — המשחק לא יתחיל')
     : (ready ? `${state.players.length} מתמודדים בזירה — ממתינים לפתיחה` : 'ממתינים למתמודדים נוספים…');
+
+  if (state.bot) $('wait-note').textContent = `${paused ? 'המשחק נעצר. ' : ''}${BOT_LABEL}`;
 
   renderMiniBoard($('wait-board'));
 }
@@ -1499,6 +1529,7 @@ function renderIntro() {
   $('intro-role').textContent = duel.decider
     ? `סיבוב מכריע בקטגוריה אקראית! ${role.replace('בקטגוריה שלו', 'בקטגוריה אקראית').replace('בקטגוריה שלך', 'בקטגוריה אקראית')}`
     : role;
+  if (state.bot) $('intro-role').textContent = BOT_LABEL;
 }
 
 function renderWatch() {
@@ -1552,6 +1583,7 @@ function renderDecide() {
 
 function renderDuel() {
   show('duel');
+  $('bot-tag').hidden = !state.bot;
   const duel = state.duel;
   const rivalId = duel.challengerId === me.id ? duel.defenderId : duel.challengerId;
   const myTurn = duel.activeId === me.id;
@@ -1745,6 +1777,11 @@ function renderOver() {
       : (result?.challengerId === me.id
         ? 'סיבוב נוסף — הפעם בקטגוריה שלך'
         : `סיבוב נוסף — הפעם בקטגוריה של ${opponent()?.name || 'היריב'}`);
+    if (state.bot) {
+      $('ready-note').textContent = BOT_LABEL;
+      $('btn-newmatch').textContent = 'משחק נוסף מול הבוט';
+      $('btn-rematch').textContent = 'לסיבוב הבא';
+    }
   } else {
     $('over-series').hidden = true;
     $('btn-rematch').hidden = true;
@@ -1830,6 +1867,8 @@ function renderReward(result) {
     open(`https://wa.me/?text=${encodeURIComponent(text)}`, '_blank');
   }; }
   const box = $('reward');
+  // אימון מול בוט לא מזכה בניסיון ולא נרשם בשרת — לא מציגים תגמול שלא ניתן
+  if (state.bot) { box.hidden = true; if (shareBtn) shareBtn.hidden = true; return; }
   if (!result || !result.perPlayer?.[me.id]) { box.hidden = true; return; }
   box.hidden = false;
 

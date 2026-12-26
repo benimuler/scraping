@@ -104,3 +104,7 @@ test('Hebrew grammar: second person surrender, no הכנע סיבוב',()=>{
   assert.match(html,/ויתור על הסיבוב/);
   assert.doesNotMatch(js,/להכניע את הסיבוב|לזכות אותה/);
 });
+test('sound toggle does not float over duel controls',()=>{
+  assert.match(js,/name === 'duel' \? document\.querySelector\('\.listen-head'\)/);
+  assert.match(css,/\.listen-head \.sound-toggle\{position:static/);
+});

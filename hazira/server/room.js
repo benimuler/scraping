@@ -22,10 +22,12 @@ class Room {
 
   attach(ws) {
     this.sockets.add(ws);
+    this.emptySince = null;
   }
 
   detach(ws) {
     this.sockets.delete(ws);
+    if (this.empty) this.emptySince = Date.now();
     if (ws.playerId && ![...this.sockets].some(other => other.playerId === ws.playerId && other.readyState === 1)) {
       this.game.setConnected(ws.playerId, false);
     }
@@ -113,6 +115,7 @@ class RoomRegistry {
   }
 
   create(config = {}) {
+    if (config.bot) this.sweepBots();
     if (this.rooms.size >= 1000) throw new Error('יותר מדי חדרים פעילים, נסו שוב בעוד רגע');
     const code = this.newCode();
     const room = new Room(code, this.content, { ...this.config, ...config });
@@ -122,6 +125,17 @@ class RoomRegistry {
 
   get(code) {
     return this.rooms.get(String(code || '').toUpperCase()) || null;
+  }
+
+  /** חדרי בוט נפתחים בכל חיפוש בלי יריב — נטושים לא תופסים את מכסת החדרים. */
+  sweepBots(maxIdleMs = 2 * 60 * 1000) {
+    const cutoff = Date.now() - maxIdleMs;
+    for (const [code, room] of this.rooms) {
+      if (room.game.bot && room.empty && (room.emptySince || room.createdAt) < cutoff) {
+        room.dispose();
+        this.rooms.delete(code);
+      }
+    }
   }
 
   /** מנקה חדרים ריקים וישנים, כדי שהשרת לא יצבור מצב לנצח. */

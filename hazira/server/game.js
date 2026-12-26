@@ -345,6 +345,7 @@ class Game {
       // A disconnect cancels this deadline. Never run an absent player's clock.
       this.phase = PHASES.DUEL;
       if (!resume) this._nextItem();
+      else if (!this.duel.passLockUntil) this._scheduleBot(); // חזרה לתור של הבוט: בלי זה הוא נתקע
       this._lastTickAt = Date.now();
       this._startTicking();
       this._publish();
@@ -1139,6 +1140,7 @@ class Game {
 
   dispose() {
     this._stopTimer();
+    clearTimeout(this._botTimer);
     this._clearReadyTimer();
     for (const pid of [...this._dcTimers.keys()]) this._clearDisconnectTimer(pid);
   }

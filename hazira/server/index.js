@@ -42,10 +42,27 @@ const rooms = new RoomRegistry(content, {
   passLockMs: Number(process.env.PASS_LOCK_MS || 3_000),
 });
 setInterval(() => rooms.sweep(), 15 * 60 * 1000).unref();
-const matchmaker = new Matchmaker(rooms);
+// הלקוח מתשאל כל 1.5 שניות; שמונה שניות של שקט = מי שכבר לא שם
+const matchmaker = new Matchmaker(rooms, () => Date.now(), { staleMs: 8_000 });
+matchmaker.createBotRoom = (entry) => createBotRoom(entry.userId, {
+  autoBot: true, clockMs: economy.ROOMS[entry.roomId]?.clockMs,
+});
 // כל חדר מדורג שנוצר מהשיבוץ מקבל את ווידג'טי הסליקה שלו (דמי כניסה
 // בפתיחת הסידרה, הכרעה בסוף המשחק, החזר בסגירה לפני הכרעה).
-matchmaker.onRoomCreated = (room) => attachEconomyHooks(room);
+matchmaker.onRoomCreated = (room) => {
+  attachEconomyHooks(room);
+  setTimeout(() => releaseNoShow(room), NO_SHOW_MS).unref();
+};
+// שובצו, אבל אחד מהם לא הגיע (סגר את האפליקציה): מי שכן הגיע חוזר לתור,
+// ושם ימצא יריב אחר או יעבור לבוט, במקום להיתקע בלובי. עוד לא נגבה כלום.
+const NO_SHOW_MS = 10_000;
+function releaseNoShow(room) {
+  if (room.game.phase !== 'lobby' || room.game.cancelled || !room.rankedUsers) return;
+  const here = [...room.game.players.values()].filter((p) => p.connected).map((p) => p.userId);
+  if (here.length !== 1) return;
+  const absent = [...room.rankedUsers].find((id) => id !== here[0]);
+  if (absent) matchmaker.cancelMatched(room.code, absent);
+}
 
 const app = express();
 app.disable('x-powered-by');
@@ -94,6 +111,8 @@ const authIpLimiter = createLimiter({ limit: 100, windowMs: 15 * 60 * 1000, keyO
 const googleLimiter = createLimiter({ limit: 100, windowMs: 15 * 60 * 1000, keyOf: ipOf });
 const purchaseLimiter = createLimiter({ limit: 60, windowMs: 15 * 60 * 1000, keyOf: ipOf });
 const roomLimiter = createLimiter({ limit: 120, windowMs: 15 * 60 * 1000, keyOf: ipOf });
+// תשאול התור הוא כמה בקשות לכל חיפוש, ומאחורי NAT סלולרי יש הרבה שחקנים
+const pollLimiter = createLimiter({ limit: 1500, windowMs: 15 * 60 * 1000, keyOf: ipOf });
 const codeLimiter = createLimiter({ limit: 120, windowMs: 15 * 60 * 1000, keyOf: ipOf });
 // תמונות המשחק המאוחסנות אצלנו (במקום hotlinking לוויקימדיה) — שמות מגובבי
 // תוכן, אז אפשר לשמור במטמון הדפדפן לתמיד. לפני הסטטי הכללי כדי שיתפוס קודם.
@@ -538,7 +557,7 @@ async function roomEntryError(user, roomId, { allowEvent = true } = {}) {
     return [403, 'החדר נעול — חסרים גביעים כדי לפתוח אותו'];
   }
   if (profile.energy < economy.RANKED_ENERGY_COST) {
-    return [403, `צריך ${economy.RANKED_ENERGY_COST} ברקים ⚡ למשחק — ברק חוזר כל חצי שעה`];
+    return [403, `צריך ${economy.RANKED_ENERGY_COST} ברקים ⚡ למשחק — ברק חוזר כל 15 דקות`];
   }
   if ((profile.tickets | 0) < (room.entryTickets || 0)) {
     return [403, 'אין כרטיס אירוע, אפשר לקנות בחנות'];
@@ -564,7 +583,7 @@ app.post('/api/quickmatch', roomLimiter, async (req, res) => {
   }
 });
 
-app.get('/api/quickmatch/:ticket', roomLimiter, async (req, res) => {
+app.get('/api/quickmatch/:ticket', pollLimiter, async (req, res) => {
   try {
     const user = await requireRegistered(req, res); if (!user) return;
     const entry = matchmaker.tickets.get(req.params.ticket);
@@ -585,13 +604,20 @@ app.delete('/api/quickmatch/:ticket', roomLimiter, async (req, res) => {
 });
 
 // משחק אימון מול בוט: מסומן בבירור, לא מדורג, בלי גביעים/מטבעות/ברקים.
+// autoBot: הגיע מחיפוש שלא מצא יריב, ולכן מתחיל לבד כשהשחקן מתחבר.
+function createBotRoom(userId, { autoBot = false, clockMs } = {}) {
+  const room = rooms.create({ mode: 'duel', quick: false, friend: false, bot: true, ranked: null, randomCategories: true,
+    ...(clockMs ? { clockMs } : {}) });
+  room.hostUserId = userId;
+  room.autoBot = autoBot;
+  room.game.addPlayer({ name: '🤖 בוט אימון', categoryId: null, bot: true });
+  return room;
+}
 app.post('/api/botmatch', roomLimiter, async (req, res) => {
   try {
     const user = await requireRegistered(req, res);
     if (!user) return;
-    const room = rooms.create({ mode: 'duel', quick: false, friend: false, bot: true, ranked: null, randomCategories: true });
-    room.hostUserId = user.id;
-    room.game.addPlayer({ name: '🤖 בוט אימון', categoryId: null, bot: true });
+    const room = createBotRoom(user.id);
     return res.json({ code: room.code, bot: true, ranked: null });
   } catch (err) { return sendError(res, err); }
 });
@@ -691,11 +717,13 @@ const roomParticipant = (room, userId) => !db.enabled() || (!!userId && (room.ho
   || [...room.game.players.values()].some((p) => p.userId === userId)));
 app.get('/api/rooms/:code', codeLimiter, async (req, res) => {
   try {
-    if (db.enabled()) { const user = await requireRegistered(req, res); if (!user) return; }
+    let userId = null;
+    if (db.enabled()) { const user = await requireRegistered(req, res); if (!user) return; userId = user.id; }
     const room = rooms.get(req.params.code);
     if (!room) return res.status(404).json({ error: 'חדר לא נמצא' });
     res.json({
       code: room.code, phase: room.game.phase, players: room.game.players.size,
+      resumable: room.game._seriesActive() && [...room.game.players.values()].some((p) => p.userId && p.userId === userId),
       ranked: room.game.ranked, friend: !!room.game.friend, joinUrl: joinUrl(room.code, req),
     });
   } catch (err) { return sendError(res, err); }
@@ -1095,6 +1123,7 @@ async function handleHello(ws, msg) {
       }
       // השם מהחשבון, לא מהלקוח: בלי התחזות ובלי HTML בשם מתמודד.
       ws.playerId = room.game.addPlayer({ name: user?.displayName || msg.name, categoryId: msg.categoryId, userId });
+      if (room.autoBot && room.game.phase === 'lobby') room.game.start();
     }
   } else {
     // צופה/לוח רק במשחק לוח ורק למארח שפתח אותו. בדו־קרב אין צופים.

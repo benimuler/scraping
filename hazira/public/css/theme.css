@@ -328,3 +328,7 @@ input,select{border-radius:14px}
 .home-legal{margin:2px 0 0;padding-left:150px;text-align:center}
 .home-legal a{display:inline-flex;align-items:center;min-height:44px;padding:6px 14px;color:var(--muted);font-weight:700}
 @media(max-width:400px){.home-legal{padding-left:132px}}
+.bot-tag{padding:3px 10px;border-radius:999px;background:rgba(255,255,255,.12);color:#fff;font-size:.75rem;font-weight:700;white-space:nowrap}
+.bot-tag[hidden]{display:none}
+.listen-head .sound-toggle{position:static;margin-inline-start:auto;min-width:36px;min-height:36px;padding:4px 8px;box-shadow:none}
+.listen-head .sound-label{display:none}

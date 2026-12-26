@@ -4,20 +4,27 @@ const { ROOMS } = require('./economy');
 const { randomUUID } = require('crypto');
 
 const TICKET_TTL_MS = 10 * 60 * 1000;
+const BOT_FALLBACK_MS = 10_000;
 
 /**
  * תור משחק מהיר: מי שמחפש יריב אקראי מקבל כרטיס, וכשיש שניים בתור
- * נפתח להם חדר דו־קרב רגיל שמתחיל לבד כששניהם בפנים.
+ * נפתח להם חדר דו־קרב רגיל שמתחיל כששניהם מאשרים.
  *
- * בלי שחקנים מדומים: מי שמחכה לבד בתור פשוט מחכה ליריב אמיתי,
- * והלקוח אומר את זה במפורש.
+ * יריב אנושי תמיד קודם. מי שחיכה BOT_FALLBACK_MS בלי יריב עובר לחדר אימון
+ * מול בוט מסומן, בלי דירוג ובלי משאבים (createBotRoom, מחובר בשרת).
+ * מרגע שלכרטיס יש קוד חדר הוא יוצא מהתור, ולכן אין חיפוש כפול.
  */
 class Matchmaker {
-  constructor(rooms, now = () => Date.now()) {
+  constructor(rooms, now = () => Date.now(), { staleMs = Infinity } = {}) {
     this.rooms = rooms;
     this.now = now;
     this.tickets = new Map();
+    // כרטיס שהלקוח הפסיק לתשאל (האפליקציה נסגרה) לא משובץ מול שחקן חי
+    this.staleMs = staleMs;
+    this.createBotRoom = null; // (entry) => room
   }
+
+  isStale(entry) { return this.now() - entry.lastSeenAt > this.staleMs; }
 
   /**
    * מצטרף לתור. אם מישהו כבר מחכה — משבץ את שניהם לחדר חדש.
@@ -27,16 +34,37 @@ class Matchmaker {
   join({ name, categoryId = null, roomId = null, userId = null }) {
     this.sweep();
     if (this.tickets.size >= 1000) throw new Error('התור מלא, נסו שוב בעוד רגע');
+    // אותו חשבון בשתי לשוניות לא משובץ מול עצמו (אחרת אפשר לחלוב גביעים
+    // מהפסד וניצחון של אותו משתמש). הבקשה השנייה מקבלת את הכרטיס שכבר ממתין.
+    const own = userId && [...this.tickets].find(([, e]) =>
+      !e.code && e.userId === userId && (e.roomId || null) === (roomId || null));
+    if (own) {
+      const [ticket, entry] = own;
+      const returning = this.isStale(entry);
+      if (returning) entry.createdAt = this.now(); // חיפוש חדש, לא המשך של נטוש
+      entry.lastSeenAt = this.now();
+      this.pair(ticket);
+      const info = this.queueInfo(ticket);
+      return { ticket, ...info,
+        ...(info.status === 'waiting' && !returning && !entry.opponentCancelled ? { sameAccount: true,
+          message: 'החשבון הזה כבר מחכה בתור — כדי לשחק צריך חשבון שני במכשיר אחר' } : {}) };
+    }
+    const ticket = randomUUID();
+    const now = this.now();
+    this.tickets.set(ticket, { name, categoryId, roomId: roomId || null, userId, code: null, createdAt: now, lastSeenAt: now });
+    try { this.pair(ticket); } catch (err) { this.tickets.delete(ticket); throw err; }
+    return { ticket, ...this.queueInfo(ticket) };
+  }
+
+  /** משבץ כרטיס ממתין מול אדם אחר שמחכה לאותו חדר. מחזיר true אם שובץ. */
+  pair(ticket) {
+    const mine = this.tickets.get(ticket);
+    if (!mine || mine.code) return false;
+    const { roomId } = mine;
     for (const waiting of this.tickets.values()) {
-      if (waiting.code) continue; // כבר שובץ לחדר, ממתין שהלקוח יתחבר
+      if (waiting === mine || waiting.code || this.isStale(waiting)) continue;
       if ((waiting.roomId || null) !== (roomId || null)) continue;
-      // אותו חשבון בשתי לשוניות לא משובץ מול עצמו (אחרת אפשר לחלוב גביעים
-      // מהפסד וניצחון של אותו משתמש). הבקשה השנייה מקבלת את הכרטיס שכבר ממתין.
-      if (userId && waiting.userId === userId) {
-        const ticket = [...this.tickets].find(([, e]) => e === waiting)[0];
-        return { ticket, ...this.queueInfo(ticket), sameAccount: true,
-          message: 'החשבון הזה כבר מחכה בתור — כדי לשחק צריך חשבון שני במכשיר אחר' };
-      }
+      if (mine.userId && waiting.userId === mine.userId) continue;
       const room = this.rooms.create({
         mode: 'duel',
         autoStart: true,
@@ -45,38 +73,53 @@ class Matchmaker {
         ...(roomId && ROOMS[roomId]?.clockMs ? { clockMs: ROOMS[roomId].clockMs } : {}),
       });
       const matchedAt = this.now();
-      waiting.code = room.code;
-      waiting.createdAt = matchedAt;
-      waiting.opponentCancelled = false;
+      for (const entry of [waiting, mine]) {
+        entry.code = room.code;
+        entry.createdAt = matchedAt;
+        entry.opponentCancelled = false;
+      }
       if (room.game?.hooks) {
         room.game.hooks.quickCancel = (_game, player) => this.cancelMatched(room.code, player?.userId);
       }
-      if (roomId) room.rankedUsers = new Set([waiting.userId, userId]);
-      const ticket = randomUUID();
-      this.tickets.set(ticket, { name, categoryId, roomId: roomId || null, userId, code: room.code, createdAt: matchedAt });
+      if (roomId) room.rankedUsers = new Set([waiting.userId, mine.userId]);
       // השרת מחבר לחדר המדורג את ווידג'טי הסליקה (כניסה, הכרעה, החזר)
       this.onRoomCreated?.(room);
-      return { ticket, status: 'matched', code: room.code };
+      return true;
     }
-    const ticket = randomUUID();
-    this.tickets.set(ticket, { name, categoryId, roomId: roomId || null, userId, code: null, createdAt: this.now() });
-    return { ticket, ...this.queueInfo(ticket) };
+    return false;
+  }
+
+  /** עבר הזמן בלי יריב אנושי: חדר אימון מול בוט. כישלון משאיר בתור. */
+  fallbackToBot(entry) {
+    if (!this.createBotRoom || entry.code) return;
+    if (this.now() - entry.createdAt < BOT_FALLBACK_MS) return;
+    try {
+      const room = this.createBotRoom(entry);
+      entry.code = room.code;
+      entry.bot = true;
+      entry.createdAt = this.now();
+      entry.opponentCancelled = false;
+    } catch (err) { console.error('פתיחת משחק בוט נכשלה:', err.message); }
   }
 
   queueInfo(ticket) {
     const entry = this.tickets.get(ticket);
     if (!entry) return { status: 'waiting', waiting: 0, queueSeconds: 0 };
-    if (entry.code) return { status: 'matched', code: entry.code };
+    if (entry.code) return { status: 'matched', code: entry.code, ...(entry.bot ? { bot: true } : {}) };
     const waiting = [...this.tickets.values()]
-      .filter((e) => !e.code && (e.roomId || null) === (entry.roomId || null)).length;
+      .filter((e) => !e.code && !this.isStale(e) && (e.roomId || null) === (entry.roomId || null)).length;
     return { status: 'waiting', waiting,
+      ...(this.createBotRoom ? { botInMs: Math.max(0, BOT_FALLBACK_MS - (this.now() - entry.createdAt)) } : {}),
       ...(entry.opponentCancelled ? { opponentCancelled: true, message: 'היריב ביטל את המשחק — מחפשים יריב חדש' } : {}),
       queueSeconds: Math.max(0, Math.floor((this.now() - entry.createdAt) / 1000)) };
   }
 
   status(ticket) {
     this.sweep();
-    if (!this.tickets.has(ticket)) return null;
+    const entry = this.tickets.get(ticket);
+    if (!entry) return null;
+    entry.lastSeenAt = this.now();
+    if (!entry.code && !this.pair(ticket)) this.fallbackToBot(entry);
     return this.queueInfo(ticket);
   }
 
@@ -96,6 +139,7 @@ class Matchmaker {
       } else {
         entry.code = null;
         entry.createdAt = this.now();
+        entry.lastSeenAt = this.now();
         entry.opponentCancelled = true;
       }
     }
@@ -133,4 +177,4 @@ class Matchmaker {
   }
 }
 
-module.exports = { Matchmaker, TICKET_TTL_MS };
+module.exports = { Matchmaker, TICKET_TTL_MS, BOT_FALLBACK_MS };
