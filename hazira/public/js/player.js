@@ -824,13 +824,15 @@ function fieldError(id, msg) {
   const el = $(id); el.textContent = msg || ''; el.hidden = !msg;
   return !msg;
 }
+// זהה ל-USERNAME_RE בשרת (accounts.js): גם עברית
+const USERNAME_RE = /^[a-zA-Z0-9\u0590-\u05FF_.-]{3,20}$/;
 function validateAuth(showErrors = true) {
   const reg = authMode === 'register';
   const email = $('a-email').value.trim(), user = $('a-user').value.trim(), pass = $('a-pass').value;
   let ok = true;
   if (reg) ok = fieldError('a-email-error', showErrors && email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ? 'כתובת המייל לא תקינה' : '') && ok;
-  const userBad = reg ? !/^[A-Za-z0-9._-]{3,20}$/.test(user) : user.length < 3;
-  ok = fieldError('a-user-error', showErrors && user && userBad ? (reg ? 'שם משתמש: 3 עד 20 תווים באנגלית, ספרות, נקודה, מקף או קו תחתון' : 'הזינו שם משתמש או מייל') : '') && ok;
+  const userBad = reg ? !USERNAME_RE.test(user) : user.length < 3;
+  ok = fieldError('a-user-error', showErrors && user && userBad ? (reg ? 'שם משתמש: 3 עד 20 תווים בעברית או באנגלית, ספרות, נקודה, מקף או קו תחתון' : 'הזינו שם משתמש או מייל') : '') && ok;
   ok = fieldError('a-pass-error', showErrors && pass && pass.length < 8 ? 'הסיסמה חייבת להכיל לפחות 8 תווים' : '') && ok;
   const complete = (!reg || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) && !userBad && pass.length >= 8;
   $('auth-submit').disabled = !complete;
@@ -1955,7 +1957,7 @@ function scoreLocally(round, result) {
  * בהיסטוריה, ומזין את טבלת השיאים. כישלון רשת לא נוגע במסך — ההתקדמות
  * המקומית כבר מוצגת, והסנכרון יתפוס בדו־קרב הבא.
  */
-async function scoreOnServer(round, result, box) {
+async function scoreOnServer(round, result, box, attempt = 0) {
   try {
     const out = await auth.submitDuel({
       duelId: result.duelId,
@@ -1964,6 +1966,7 @@ async function scoreOnServer(round, result, box) {
       categoryName: result.categoryName,
     });
     profile = out.profile;
+    if (scoredDuelId !== result.duelId) return; // כבר מוצג סיבוב אחר
     box.dataset.render = JSON.stringify({
       xpGained: out.xpGained,
       levelUp: out.levelUp,
@@ -1973,7 +1976,13 @@ async function scoreOnServer(round, result, box) {
     cacheReward(`${account?.id || 'anon'}:${stored.code || state.code}:${me.id}:${result.duelId}`, JSON.parse(box.dataset.render));
     if (!$('s-over').hidden) renderReward(state.lastResult);
     renderTopbar('over');
-  } catch {
+  } catch (err) {
+    // 403: השרת רושם את כל הסיבובים יחד בסוף המשחק, אז זו לא תקלה.
+    // בסיבוב המכריע הסליקה אולי עוד רצה — מנסים שוב לקבל את התגמול הסופי.
+    if (err.status === 403) {
+      if (state?.matchWinnerId && attempt < 2) setTimeout(() => scoreOnServer(round, result, box, attempt + 1), 1500);
+      return;
+    }
     toast('ההתקדמות נשמרה בטלפון — הסנכרון לשרת ייעשה בהמשך');
   }
 }

@@ -108,3 +108,16 @@ test('sound toggle does not float over duel controls',()=>{
   assert.match(js,/name === 'duel' \? document\.querySelector\('\.listen-head'\)/);
   assert.match(css,/\.listen-head \.sound-toggle\{position:static/);
 });
+
+test('username rule in the form equals the server rule, Hebrew included',()=>{
+  const server=require('node:fs').readFileSync(require('node:path').join(__dirname,'../server/accounts.js'),'utf8');
+  const pick=(src)=>new RegExp(src.match(/const USERNAME_RE = \/(.+)\/;/)[1]);
+  const [c,s]=[pick(js),pick(server)];
+  for(const name of ['שמולי','דני_12','abc.d-1','אב','a b c','שם עם רווח','x'.repeat(21),'<b>x']) assert.equal(c.test(name),s.test(name),name);
+  assert.ok(c.test('שמולי'));
+});
+test('round not settled yet (403) is not shown as a sync failure',()=>{
+  const body=js.slice(js.indexOf('async function scoreOnServer('),js.indexOf('/** תוצאת הסדרה'));
+  assert.match(body,/err\.status === 403/);
+  assert.ok(body.indexOf('403) {')<body.indexOf("toast('ההתקדמות"));
+});
