@@ -1858,16 +1858,34 @@ async function refreshEconomyProfile() {
   } catch { /* הרענון הבא יצליח */ }
 }
 
+/** טקסט שיתוף: רצף הניחושים שלי בריבועים, בלי לגלות תשובות, עם קישור ההזמנה האישי. */
+function shareText(result) {
+  const won = result.winnerId === me.id;
+  const squares = (result.rounds || []).filter((r) => r.playerId === me.id).slice(0, 20)
+    .map((r) => (r.outcome === 'correct' ? '🟩' : '🟥')).join('');
+  const link = referralState?.link || `${location.origin}/`;
+  return [
+    `${won ? '🏆 ניצחתי' : '⚔️ הפסדתי, אבל בכבוד'} · דו קרב תמונות · ${result.categoryName || ''}`,
+    squares, won ? `חושבים שתעשו יותר טוב? ${link}` : `מי נוקם בשבילי? ${link}`,
+  ].filter(Boolean).join('\n');
+}
+
 /**
  * מקפל את הדו־קרב לפרופיל ומציג את התגמול: ניסיון, רמה, שיאים וגביעים.
  * הקיפול קורה פעם אחת לכל דו־קרב — רינדור חוזר של אותו מסך לא יספור שוב.
  */
 function renderReward(result) {
   const shareBtn = $('share-result');
-  if (shareBtn && result) { shareBtn.hidden = result.winnerId !== me.id; shareBtn.onclick = () => {
-    const text = `🏆 ניצחתי בדו קרב תמונות בקטגוריית ${result.categoryName || ''}! בואו לשחק נגדי: ${location.origin}/`;
-    open(`https://wa.me/?text=${encodeURIComponent(text)}`, '_blank');
-  }; }
+  if (shareBtn && result) {
+    shareBtn.hidden = false;
+    shareBtn.onclick = async () => {
+      const text = shareText(result);
+      if (navigator.share) {
+        try { await navigator.share({ text }); return; } catch (err) { if (err?.name === 'AbortError') return; }
+      }
+      open(`https://wa.me/?text=${encodeURIComponent(text)}`, '_blank');
+    };
+  }
   const box = $('reward');
   // אימון מול בוט לא מזכה בניסיון ולא נרשם בשרת — לא מציגים תגמול שלא ניתן
   if (state.bot) { box.hidden = true; if (shareBtn) shareBtn.hidden = true; return; }

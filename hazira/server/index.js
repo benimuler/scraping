@@ -119,7 +119,15 @@ const codeLimiter = createLimiter({ limit: 120, windowMs: 15 * 60 * 1000, keyOf:
 app.use('/img', express.static(path.join(PUBLIC_DIR, 'img'), { maxAge: '30d', immutable: true }));
 // הבית נכנס ישר למשחק האקראי — בלי מסך ביניים. משחק חבר הוא פעולה
 // משנית בתוך אותו מסך (?friend=1 או קישור הזמנה עם קוד).
-app.get(['/', '/index.html'], (req, res) => res.sendFile(path.join(PUBLIC_DIR, 'player.html')));
+// אותו דף גם לקישורי הזמנה. וואטסאפ וטיקטוק צריכים כתובת תמונה מלאה
+// בתוך ה-HTML עצמו, אז היא מוזרקת כאן; הכותרת קבועה ולא מגיעה מהלקוח.
+const PLAYER_HTML = require('node:fs').readFileSync(path.join(PUBLIC_DIR, 'player.html'), 'utf8');
+app.get(['/', '/index.html', '/player.html'], (req, res) => {
+  const invited = req.query.code || req.query.ref;
+  res.set('Cache-Control', 'no-cache').type('html').send(PLAYER_HTML
+    .replaceAll('__BASE__', publicBase(req))
+    .replace('__OG_TITLE__', invited ? '⚔️ הוזמנת לדו־קרב תמונות' : 'דו קרב תמונות'));
+});
 app.use(express.static(PUBLIC_DIR));
 app.use('/media', express.static(MEDIA_DIR, { maxAge: '1h' }));
 // שירות קובץ assetlinks.json לאימות TWA (Express מתעלם מ-dotfiles כברירת מחדל)
