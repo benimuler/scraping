@@ -157,3 +157,32 @@ test('משחק חדש בקטגוריה אחרת: בחירה נכנסת לתוק�
   assert.deepEqual(g.pendingCategory, {});
   g.dispose();
 });
+
+test('מול בוט: ניתוק ארוך לא מכריע הפסד טכני, חזרה ממשיכה', async () => {
+  const { g, calls } = setup({ bot: true });
+  const [a, extra] = [...g.players.keys()];
+  g.players.delete(extra);
+  g.addPlayer({ name: 'בוט אימון', bot: true });
+  g.requestReady(a, 'start', g.readinessEpoch); toDuel(g);
+  g.setConnected(a, false);
+  await sleep(120);
+  assert.equal(g.matchWinnerId, null);
+  assert.equal(g.lastResult?.technical, undefined);
+  assert.equal(calls.matchEnd.length, 0);
+  g.setConnected(a, true);
+  g.requestReady(a, 'resume', g.readinessEpoch);
+  assert.equal(g.phase, 'duel_intro');
+  g.dispose();
+});
+
+test('מול בוט: עזיבה היא יציאה רגילה בלי הפסד טכני', () => {
+  const { g, calls } = setup({ bot: true });
+  const [a, extra] = [...g.players.keys()];
+  g.players.delete(extra);
+  g.addPlayer({ name: 'בוט אימון', bot: true });
+  g.requestReady(a, 'start', g.readinessEpoch); toDuel(g);
+  g.leave(a);
+  assert.equal(g.matchWinnerId, null);
+  assert.equal(calls.matchEnd.length, 0);
+  g.dispose();
+});

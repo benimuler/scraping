@@ -143,8 +143,8 @@ T('קצה לקצה: 10 שניות אמיתיות, בוט מסומן, ובסוף 
 
     const room = rooms.get(out.code); assert.equal(room.entryCharged, undefined);
     sock.send(JSON.stringify({ t: 'leave' }));
-    await until(() => state?.matchWinnerId);
-    assert.notEqual(state.matchWinnerId, id, 'השחקן הפסיד');
+    await new Promise((r) => setTimeout(r, 300));
+    assert.equal(state?.matchWinnerId, null, 'עזיבת אימון מול בוט אינה הפסד טכני');
     await new Promise((r) => setTimeout(r, 300));
     assert.deepEqual(await wallet(), before, 'הפסד מול בוט לא נוגע ביתרות');
     assert.equal((await db.query('SELECT count(*)::int n FROM ranked_entries')).rows[0].n, 0);

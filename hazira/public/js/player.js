@@ -1468,6 +1468,7 @@ function goHome() {
 
 // משחק מדורג או סידרה באמצע: עזיבה היא הפסד טכני. אחרת זו סתם יציאה.
 function seriesInProgress() {
+  if (state?.bot) return false; // אימון מול בוט: יציאה בלי הפסד טכני
   return state?.mode === 'duel' && state.players?.length === 2
     && !state.matchWinnerId && (state.series?.round || 0) > 0 && state.phase !== 'lobby';
 }
@@ -1748,10 +1749,13 @@ function renderOver() {
     const surrendered = result?.surrenderedBy
       ? ` · ${result.surrenderedBy === me.id ? 'נכנעת' : `${esc(playerById(result.surrenderedBy)?.name || 'היריב')} נכנע`}`
       : '';
-    const techText = { left: 'עזב את המשחק', disconnect: 'התנתק ולא חזר בזמן', timeout: 'לא לחץ בזמן' };
-    const loserName = result?.loserId === me.id ? 'אתה' : (playerById(result?.loserId)?.name || 'היריב');
+    const mine = result?.loserId === me.id;
+    const techText = mine
+      ? { left: 'עזבת את המשחק', disconnect: 'התנתקת ולא חזרת בזמן', timeout: 'לא לחצת בזמן' }
+      : { left: 'עזב את המשחק', disconnect: 'התנתק ולא חזר בזמן', timeout: 'לא לחץ בזמן' };
+    const loserName = mine ? '' : `${playerById(result?.loserId)?.name || 'היריב'} `;
     if (result?.technical) {
-      $('over-sub').textContent = `ניצחון טכני · ${loserName} ${techText[result.technical] || 'עזב'}`;
+      $('over-sub').textContent = `ניצחון טכני · ${loserName}${techText[result.technical] || 'עזב'}`;
     } else
     $('over-sub').innerHTML = result
       ? `${esc(result.categoryName)}${result.decider ? ' (מכריע אקראי)' : ''} · ${result.surrenderedBy ? 'הכרעה בוויתור' : `השעון של ${esc(playerById(result.loserId)?.name || '')} נגמר`}`

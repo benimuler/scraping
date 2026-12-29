@@ -168,7 +168,8 @@ class Game {
         this._deadline = null;
         this.phase = 'duel_paused';
       }
-      if (this._seriesActive()) this._armDisconnectTimer(id);
+      // מול בוט אין הפסד טכני על ניתוק: המשחק מחכה לחזרה (אימון, בלי משאבים)
+      if (this._seriesActive() && !this.botId) this._armDisconnectTimer(id);
     }
     this._publish();
   }
@@ -248,6 +249,8 @@ class Game {
   leave(playerId) {
     const p = this.players.get(playerId);
     if (!p) return;
+    // עזיבת אימון מול בוט היא יציאה רגילה, לא הפסד טכני
+    if (this.botId && playerId !== this.botId) { p.connected = false; this._publish(); return; }
     if (this._seriesActive()) return this._forfeitMatch(playerId, 'left');
     if (this.phase === PHASES.LOBBY) {
       // שיבוץ מהיר שכבר זוג: ביטול בלובי מבטל את הזוג כולו ומחזיר את
