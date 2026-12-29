@@ -1710,7 +1710,7 @@ function renderStreak(duel) {
   const chip = $('streak-chip');
   chip.hidden = mine < 2;
   if (mine >= 2) {
-    chip.textContent = `🔥 ${mine} ברצף`;
+    chip.textContent = `🔥 רצף שלך ${mine}`;
     if (mine !== lastStreak) {
       // אנימציה מחדש בכל עלייה, אחרת הרצף מרגיש סטטי
       chip.style.animation = 'none';

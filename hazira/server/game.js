@@ -638,8 +638,11 @@ class Game {
     const elapsed = Date.now() - duel.itemShownAt;
     const p = duel.perPlayer[playerId];
     p.correct++;
-    p.streak++;
-    p.bestStreak = Math.max(p.bestStreak, p.streak);
+    // לבוט אין רצף: הוא משחק מול הרבה שחקנים במקביל, רצף שלו חסר משמעות
+    if (playerId !== this.botId) {
+      p.streak++;
+      p.bestStreak = Math.max(p.bestStreak, p.streak);
+    }
     p.totalMs += elapsed;
     p.fastestMs = p.fastestMs === null ? elapsed : Math.min(p.fastestMs, elapsed);
     if (duel.clocks[playerId] <= 5_000) p.clutch++;

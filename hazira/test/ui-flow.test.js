@@ -121,3 +121,11 @@ test('round not settled yet (403) is not shown as a sync failure',()=>{
   assert.match(body,/err\.status === 403/);
   assert.ok(body.indexOf('403) {')<body.indexOf("toast('ההתקדמות"));
 });
+
+test('streak chip sits on my side, not under the bot tag',()=>{
+  const mySide=html.slice(html.indexOf('id="my-side"'),html.indexOf('class="cat-stack"'));
+  assert.match(mySide,/id="streak-chip"/);
+  const center=html.slice(html.indexOf('class="cat-stack"'),html.indexOf('id="rival-side"'));
+  assert.doesNotMatch(center,/streak-chip/);
+  assert.match(js,/רצף שלך/);
+});

@@ -172,3 +172,23 @@ T('קצה לקצה: 10 שניות אמיתיות, בוט מסומן, ובסוף 
     await db.close();
   }
 });
+
+test('לבוט אין רצף, לאדם מולו כן', () => {
+  const game = new Game({ content, config: { mode: 'duel', bot: true, randomCategories: true, introMs: 0 } });
+  const bot = game.addPlayer({ name: 'בוט', bot: true });
+  const me = game.addPlayer({ name: 'א', userId: 'u1' });
+  game.start(); game._tick();
+  assert.equal(game.phase, 'duel');
+  for (let i = 0; i < 2; i++) {
+    game.duel.activeId = bot; clearTimeout(game._botTimer);
+    game.submitText(bot, game.duel.item.answer);
+    game.duel.activeId = me;
+    game.submitText(me, game.duel.item.answer);
+  }
+  assert.equal(game.duel.perPlayer[bot].correct, 2);
+  assert.equal(game.duel.perPlayer[bot].streak, 0);
+  assert.equal(game.duel.perPlayer[bot].bestStreak, 0);
+  assert.equal(game.snapshot(me).duel.streak[bot], 0);
+  assert.equal(game.duel.perPlayer[me].streak, 2);
+  game.dispose();
+});
