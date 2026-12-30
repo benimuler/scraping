@@ -1,13 +1,14 @@
 'use strict';
 /** metrics.js — מטריקות מצטברות בלבד לבעל המשחק. בלי שמות, מיילים או מזהים. */
-const crypto = require('node:crypto');
 const db = require('./db');
 
-function tokenOk(given, expected = process.env.ADMIN_TOKEN) {
-  if (!expected || !given) return false;
-  const a = crypto.createHash('sha256').update(String(given)).digest();
-  const b = crypto.createHash('sha256').update(String(expected)).digest();
-  return crypto.timingSafeEqual(a, b);
+// גישת מטריקות: כניסת Google של בעל המשחק בלבד (אומתה בשרת מול JWKS).
+// ADMIN_EMAILS יכולה לעקוף את ברירת המחדל; אין נתיב טוקן.
+const DEFAULT_ADMIN_EMAILS = 'benimuler100@gmail.com';
+function adminEmailOk(email, allowed = process.env.ADMIN_EMAILS || DEFAULT_ADMIN_EMAILS) {
+  if (!email) return false;
+  const given = String(email).trim().toLowerCase();
+  return String(allowed).split(',').map((e) => e.trim().toLowerCase()).filter(Boolean).includes(given);
 }
 const n = (v) => Number(v) || 0;
 async function one(sql) { const r = await db.query(sql); return r.rows[0] || {}; }
@@ -89,4 +90,4 @@ async function collect() {
     purchases, economy, referrals, ranked, daily, categories, products,
     retention:{...retention,d1Pct:pct(retention.retained_d1,retention.cohort_d1),d7Pct:pct(retention.retained_d7,retention.cohort_d7)} };
 }
-module.exports={collect,tokenOk};
+module.exports={collect,adminEmailOk};

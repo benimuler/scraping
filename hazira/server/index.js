@@ -186,11 +186,13 @@ function lanAddress() {
 app.get('/healthz', (_req, res) =>
   res.json({ ok: true, rooms: rooms.rooms.size, accounts: db.enabled() }));
 
-// מטריקות פרטיות לבעל המשחק: מצטבר בלבד, מוגן ADMIN_TOKEN, כבוי בלי טוקן.
+// מטריקות פרטיות לבעל המשחק: מצטבר בלבד, כניסת Google שלו בלבד.
+// הלקוח שולח Google ID token; השרת מאמת חתימה/תוקף/מייל מאומת ורשימת מורשים.
 const adminLimiter = createLimiter({ limit: 30, windowMs: 15 * 60 * 1000, keyOf: ipOf });
 app.get('/api/admin/metrics', adminLimiter, async (req, res) => {
-  if (!process.env.ADMIN_TOKEN) return res.status(404).json({ error: 'not found' });
-  if (!metrics.tokenOk(bearer(req))) return res.status(401).json({ error: 'unauthorized' });
+  const identity = await verifyGoogleToken(bearer(req));
+  if (!identity) return res.status(401).json({ error: 'unauthorized' });
+  if (!metrics.adminEmailOk(identity.email)) return res.status(403).json({ error: 'forbidden' });
   if (!db.enabled()) return res.status(503).json({ error: 'db unavailable' });
   try { res.set('Cache-Control', 'no-store'); return res.json(await metrics.collect()); }
   catch (err) { return sendError(res, err); }

@@ -1,16 +1,30 @@
 'use strict';
 const test=require('node:test');const assert=require('node:assert');
-const {tokenOk,collect}=require('../server/metrics');
+const {adminEmailOk,collect}=require('../server/metrics');
+const {verifyGoogleIdToken}=require('../server/google-auth');
 const db=require('../server/db');
 const TEST_DB=process.env.TEST_DATABASE_URL;
 const describeDb=TEST_DB?test:test.skip;
 test.before(async()=>{if(TEST_DB)await db.init(TEST_DB);});
 test.after(async()=>{if(TEST_DB)await db.close();});
-test('admin token check',()=>{
- assert.equal(tokenOk('secret','secret'),true);
- assert.equal(tokenOk('wrong','secret'),false);
- assert.equal(tokenOk('','secret'),false);
- assert.equal(tokenOk('secret',''),false);
+test('metrics access is Benny Google email only',()=>{
+ assert.equal(adminEmailOk('benimuler100@gmail.com'),true);
+ assert.equal(adminEmailOk('Benimuler100@Gmail.com'),true);
+ assert.equal(adminEmailOk('dookravtmunot@gmail.com'),false);
+ assert.equal(adminEmailOk(''),false);
+ assert.equal(adminEmailOk(null),false);
+ assert.equal(adminEmailOk('a@x.test','a@x.test, b@x.test'),true);
+ assert.equal(adminEmailOk('benimuler100@gmail.com','a@x.test'),false);
+});
+test('forged google token is rejected',async()=>{
+ assert.equal(await verifyGoogleIdToken('aaa.bbb.ccc',{clientId:'x'}),null);
+ assert.equal(await verifyGoogleIdToken('',{clientId:'x'}),null);
+});
+test('no admin-token path remains',()=>{
+ const fs=require('fs'),path=require('path');
+ for(const f of ['server/index.js','server/metrics.js','public/admin.html','public/js/admin.js']){
+  assert.ok(!fs.readFileSync(path.join(__dirname,'..',f),'utf8').includes('ADMIN_TOKEN'),f);
+ }
 });
 test('metrics sql has no personal fields',()=>{
  const src=require('fs').readFileSync(require('path').join(__dirname,'../server/metrics.js'),'utf8');
