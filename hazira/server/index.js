@@ -8,7 +8,7 @@ const path = require('path');
 const express = require('express');
 const { WebSocketServer } = require('ws');
 const QRCode = require('qrcode');
-const { randomUUID } = require('node:crypto');
+const { randomUUID, createHash } = require('node:crypto');
 
 const { ContentLibrary } = require('./content');
 const { RoomRegistry } = require('./room');
@@ -121,14 +121,57 @@ app.use('/img', express.static(path.join(PUBLIC_DIR, 'img'), { maxAge: '30d', im
 // משנית בתוך אותו מסך (?friend=1 או קישור הזמנה עם קוד).
 // אותו דף גם לקישורי הזמנה. וואטסאפ וטיקטוק צריכים כתובת תמונה מלאה
 // בתוך ה-HTML עצמו, אז היא מוזרקת כאן; הכותרת קבועה ולא מגיעה מהלקוח.
-const PLAYER_HTML = require('node:fs').readFileSync(path.join(PUBLIC_DIR, 'player.html'), 'utf8');
+// גרסת נכסים לפי תוכן: ה-HTML תמיד מתאמת מחדש (no-cache), וכל JS/CSS
+// מקבל ?v=<hash>. בלי זה TWA/דפדפן עלול להגיש JS/CSS ישנים מהמטמון מול
+// HTML חדש אחרי פריסה — בית שבור שרק התקנה מחדש תיקנה (30.12.2026).
+function assetVersion() {
+  const hash = createHash('sha256');
+  for (const dir of ['js', 'css']) {
+    for (const name of fs.readdirSync(path.join(PUBLIC_DIR, dir)).sort()) {
+      hash.update(name); hash.update(fs.readFileSync(path.join(PUBLIC_DIR, dir, name)));
+    }
+  }
+  hash.update(fs.readFileSync(path.join(PUBLIC_DIR, 'manifest.webmanifest')));
+  return hash.digest('hex').slice(0, 12);
+}
+const ASSET_VERSION = assetVersion();
+const versionAssets = (html) => html.replace(
+  /((?:href|src)="\/(?:js|css)\/[^"?]+|(?:href)="\/manifest\.webmanifest)"/g,
+  `$1?v=${ASSET_VERSION}"`);
+const readHtml = (name) => versionAssets(fs.readFileSync(path.join(PUBLIC_DIR, name), 'utf8'));
+const PLAYER_HTML = readHtml('player.html');
 app.get(['/', '/index.html', '/player.html'], (req, res) => {
   const invited = req.query.code || req.query.ref;
-  res.set('Cache-Control', 'no-cache').type('html').send(PLAYER_HTML
+  res.set('Cache-Control', 'no-cache, must-revalidate').type('html').send(PLAYER_HTML
     .replaceAll('__BASE__', publicBase(req))
     .replace('__OG_TITLE__', invited ? '⚔️ הוזמנת לדו־קרב תמונות' : 'דו קרב תמונות'));
 });
-app.use(express.static(PUBLIC_DIR));
+for (const name of ['board.html', 'admin.html', 'privacy.html']) {
+  const html = readHtml(name);
+  app.get('/' + name, (_req, res) =>
+    res.set('Cache-Control', 'no-cache, must-revalidate').type('html').send(html));
+}
+// JS: גם הייבואים היחסיים מגורסאים, אחרת net.js/auth.mjs יישארו ישנים.
+// עם ?v= הנכון — immutable לשנה; בלי גרסה — תמיד לאמת מחדש.
+app.get(/^\/js\/([\w.-]+\.(?:js|mjs))$/, (req, res, next) => {
+  const file = path.join(PUBLIC_DIR, 'js', req.params[0]);
+  if (!fs.existsSync(file)) return next();
+  const body = fs.readFileSync(file, 'utf8').replace(
+    /(from\s+['"]\.\/[\w.-]+\.(?:js|mjs))(['"])/g, `$1?v=${ASSET_VERSION}$2`);
+  res.set('Cache-Control', req.query.v === ASSET_VERSION
+    ? 'public, max-age=31536000, immutable' : 'no-cache, must-revalidate');
+  res.type('js').send(body);
+});
+app.use(express.static(PUBLIC_DIR, {
+  setHeaders(res, filePath) {
+    if (/\.(?:css|webmanifest)$/.test(filePath)) {
+      res.set('Cache-Control', res.req.query.v === ASSET_VERSION
+        ? 'public, max-age=31536000, immutable' : 'no-cache, must-revalidate');
+    } else if (/\.html$/.test(filePath)) {
+      res.set('Cache-Control', 'no-cache, must-revalidate');
+    }
+  },
+}));
 app.use('/media', express.static(MEDIA_DIR, { maxAge: '1h' }));
 // שירות קובץ assetlinks.json לאימות TWA (Express מתעלם מ-dotfiles כברירת מחדל)
 app.use('/.well-known', express.static(path.join(PUBLIC_DIR, '.well-known')));
